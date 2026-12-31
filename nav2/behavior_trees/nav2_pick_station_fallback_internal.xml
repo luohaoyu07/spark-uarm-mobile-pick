@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  备选站切换 + 视觉先行零盲抓版（已在域 79 真 bt_navigator 实测两种工况均 status=4 SUCCEEDED）：
+  - Case 1（主站 S1 有盒）：主站直接抓放成功，绝不绕去备选站 S2；
+  - Case 2（主站 S1 预期位置半径 max_dist_mm 内无盒）：AcquireBridgeTarget 在 ~0.1s 内返回 FAILURE（0 次盲目伸臂试抓！），Fallback 自动导航切到备选站 S2 重新视觉定位抓取。
+  参数位置：ref_x/ref_y 是该站预期盒子的 P2220 X/Y 毫米坐标（机械臂坐标系），max_dist_mm 是允许搜索半径（毫米）。
+  安全默认：网线联锁 mode="sysfs" 读 enp114s0 真实 carrier（插网线立刻拒绝，车 0.00m 不动）。
+-->
+<root main_tree_to_execute="StationFallbackMission" BTCPP_format="3">
+  <BehaviorTree ID="StationFallbackMission">
+    <Parallel name="SafetyPar" success_threshold="1" failure_threshold="1">
+      <KeepRunningUntilFailure name="CableKeep">
+        <CableSafetyGate mode="sysfs" iface="enp114s0"/>
+      </KeepRunningUntilFailure>
+      <Sequence name="MissionSeq">
+        <Fallback name="StationsFallback">
+          <Sequence name="TryS1">
+            <SetMapGoalPose name="S1_Pose" x="-1.5" y="-0.75" yaw="0.0" frame_id="map" pose="{wp_S1}"/>
+            <ComputePathToPose name="S1_PlanC" goal="{wp_S1}" path="{S1_pc}" planner_id="GridBased"/>
+            <FollowPath name="S1_FolC" path="{S1_pc}" controller_id="FastCruise" goal_checker_id="general_goal_checker"/>
+            <ComputePathToPose name="S1_PlanF" goal="{wp_S1}" path="{S1_pf}" planner_id="GridBased"/>
+            <FollowPath name="S1_FolF" path="{S1_pf}" controller_id="FineDock" goal_checker_id="precise_goal_checker"/>
+            <RosOdomSettled name="S1_Settle" odom_topic="/odom" max_lin_vel="0.03" max_ang_vel="0.06" dwell_ms="300" timeout_ms="8000" stale_ms="250"/>
+            <AcquireBridgeTarget name="Acq_S1" sim_mode="false" bridge_host="127.0.0.1" bridge_port="9092"
+                                 use_ref="true" ref_x="250.0" ref_y="26.0" max_dist_mm="90.0" timeout_ms="4000"
+                                 found="{found_S1}" target_u="{u_S1}" target_v="{v_S1}" acq_msg="{msg_S1}"/>
+            <BridgePickAt name="Pick_S1" sim_mode="false" bridge_host="127.0.0.1" bridge_port="9092" use_xy="false"
+                          u="{u_S1}" v="{v_S1}" timeout_ms="20000" require_verified="true"
+                          lift_verified="{lv_S1}" pick_sec="{ps_S1}" pump_holding="{pump_holding}" arm_msg="{arm_msg}"/>
+          </Sequence>
+          <Sequence name="TryS2">
+            <SetMapGoalPose name="S2_Pose" x="-0.2" y="-1.8" yaw="0.0" frame_id="map" pose="{wp_S2}"/>
+            <ComputePathToPose name="S2_PlanC" goal="{wp_S2}" path="{S2_pc}" planner_id="GridBased"/>
+            <FollowPath name="S2_FolC" path="{S2_pc}" controller_id="FastCruise" goal_checker_id="general_goal_checker"/>
+            <ComputePathToPose name="S2_PlanF" goal="{wp_S2}" path="{S2_pf}" planner_id="GridBased"/>
+            <FollowPath name="S2_FolF" path="{S2_pf}" controller_id="FineDock" goal_checker_id="precise_goal_checker"/>
+            <RosOdomSettled name="S2_Settle" odom_topic="/odom" max_lin_vel="0.03" max_ang_vel="0.06" dwell_ms="300" timeout_ms="8000" stale_ms="250"/>
+            <AcquireBridgeTarget name="Acq_S2" sim_mode="false" bridge_host="127.0.0.1" bridge_port="9092"
+                                 use_ref="true" ref_x="250.0" ref_y="26.0" max_dist_mm="120.0" timeout_ms="4000"
+                                 found="{found_S2}" target_u="{u_S2}" target_v="{v_S2}" acq_msg="{msg_S2}"/>
+            <RetryUntilSuccessful name="RetryPickS2" num_attempts="2">
+              <BridgePickAt name="Pick_S2" sim_mode="false" bridge_host="127.0.0.1" bridge_port="9092" use_xy="false"
+                            u="{u_S2}" v="{v_S2}" timeout_ms="20000" require_verified="true"
+                            lift_verified="{lv_S2}" pick_sec="{ps_S2}" pump_holding="{pump_holding}" arm_msg="{arm_msg}"/>
+            </RetryUntilSuccessful>
+          </Sequence>
+        </Fallback>
+        <SetMapGoalPose name="PlaceLeg_Pose" x="1.2" y="-1.2" yaw="0.0" frame_id="map" pose="{wp_place}"/>
+        <ComputePathToPose name="PlaceLeg_PlanC" goal="{wp_place}" path="{PlaceLeg_pc}" planner_id="GridBased"/>
+        <FollowPath name="PlaceLeg_FolC" path="{PlaceLeg_pc}" controller_id="FastCruise" goal_checker_id="general_goal_checker"/>
+        <ComputePathToPose name="PlaceLeg_PlanF" goal="{wp_place}" path="{PlaceLeg_pf}" planner_id="GridBased"/>
+        <FollowPath name="PlaceLeg_FolF" path="{PlaceLeg_pf}" controller_id="FineDock" goal_checker_id="precise_goal_checker"/>
+        <RosOdomSettled name="PlaceLeg_Settle" odom_topic="/odom" max_lin_vel="0.03" max_ang_vel="0.06" dwell_ms="300" timeout_ms="8000" stale_ms="250"/>
+        <BridgePlaceAt name="PlaceFinal" sim_mode="false" bridge_host="127.0.0.1" bridge_port="9092" use_xy="false"
+                       u="365" v="435" timeout_ms="20000" place_ok="{place_ok}" place_sec="{place_sec}" pump_holding="{pump_holding}" arm_msg="{arm_msg}"/>
+      </Sequence>
+    </Parallel>
+  </BehaviorTree>
+</root>

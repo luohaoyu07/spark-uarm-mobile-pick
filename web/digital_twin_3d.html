@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>行为树驱动的三维移动拣选数字孪生 · uArm Swift Pro 离线 WebGL</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0a1120; color: #e2e8f0; font-family: "Microsoft YaHei", "PingFang SC", sans-serif; overflow: hidden; }
+  #hud { position: absolute; top: 12px; left: 14px; width: 336px; background: rgba(15, 25, 45, 0.93); border: 1px solid #23406e; border-radius: 10px; padding: 12px 14px; z-index: 5; }
+  #hud h1 { margin: 0 0 4px 0; font-size: 16px; color: #7dd3fc; }
+  #hud .sub { font-size: 11px; color: #94a3b8; line-height: 1.5; margin-bottom: 8px; }
+  .row { display: flex; align-items: center; margin: 6px 0; font-size: 12px; }
+  .row label { width: 96px; color: #bfdbfe; }
+  .row input[type=range] { flex: 1; }
+  .row span { width: 52px; text-align: right; font-family: Consolas, monospace; color: #38bdf8; }
+  .btns { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+  button { background: #1e3a5f; color: #e0f2fe; border: 1px solid #38bdf8; border-radius: 5px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+  button:hover { background: #2b527f; }
+  button.on { background: #059669; border-color: #34d399; color: #fff; }
+  .info { margin-top: 8px; font-size: 11px; background: #0b1628; border: 1px solid #1e3358; border-radius: 6px; padding: 6px 8px; font-family: Consolas, monospace; color: #cbd5e1; line-height: 1.55; }
+  #infoRight { position: absolute; top: 12px; right: 14px; width: 292px; background: rgba(15,25,45,0.92); border: 1px solid #23406e; border-radius: 10px; padding: 11px 12px; font-size: 12px; line-height: 1.6; color: #cbd5e1; z-index: 5; }
+  #btBanner { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); min-width: 560px; max-width: 920px; background: rgba(10, 22, 44, 0.92); border: 1px solid #38bdf8; border-radius: 10px; padding: 10px 18px; z-index: 5; font-size: 14px; color: #e0f2fe; text-align: center; box-shadow: 0 4px 20px rgba(0,0,0,.4); }
+  #btBanner.danger { border-color: #ef4444; background: rgba(70, 15, 20, 0.94); color: #fecaca; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  .pill { display: inline-block; padding: 1px 7px; border-radius: 4px; font-size: 11px; margin: 2px; background: #1e293b; border: 1px solid #334155; }
+</style>
+</head>
+<body>
+<canvas id="glc"></canvas>
+<div id="hud">
+  <h1>三维移动拣选数字孪生</h1>
+  <div class="sub">uArm Swift Pro 固件级精确正解模型 (LA=142.07, UA=158.81, 与 getXYZFromAngle 0 误差) + 移动底盘模型<br>鼠标左键旋转 · 滚轮缩放 · 右键/Shift 平移</div>
+  <div class="btns">
+    <button id="btnModeBt" class="on" onclick="setMode('bt')">行为树联动仿真</button>
+    <button id="btnModeManual" onclick="setMode('manual')">手动滑条</button>
+    <button id="btnModeLive" onclick="setMode('live')">真机只读遥测</button>
+    <button onclick="window.open('/replay','_blank')" style="background:#065f46;color:#fff;border-color:#10b981;">实测轨迹回放</button>
+  </div>
+  <div id="manualPanel" style="display:none; margin-top:6px;">
+    <div class="row"><label>底座方位角 R</label><input id="sR" type="range" min="15" max="170" step="0.5" value="72.5"><span id="vR">72.5°</span></div>
+    <div class="row"><label>伸缩量 S (mm)</label><input id="sS" type="range" min="135" max="355" step="1" value="262"><span id="vS">262</span></div>
+    <div class="row"><label>高度 P2220.Z</label><input id="sZ" type="range" min="-55" max="80" step="0.5" value="32"><span id="vZ">32.0</span></div>
+    <div class="btns"><button onclick="playDemo()">▶ 播放机械臂轨迹演示</button></div>
+  </div>
+  <div id="btPanel">
+    <div style="font-size:12px;color:#93c5fd;margin-top:6px;">行为树状态源（安全仿真）：</div>
+    <div class="row" style="margin:3px 0;"><input id="btUrlInput" value="" placeholder="http://<robot_ip>:19095" style="flex:1;background:#0b1628;color:#e2e8f0;border:1px solid #2b4a78;border-radius:4px;padding:3px 6px;font-size:11px;"><button onclick="applyBtUrl()">应用</button></div>
+    <div class="btns">
+      <button onclick="sendBtScen(1)">S1 正常拣选</button>
+      <button onclick="sendBtScen(2)">S2 插线锁死</button>
+      <button onclick="sendBtScen(4)">S4 空吸重抓</button>
+      <button onclick="sendBtScen(6)">S6 途中急停</button>
+    </div>
+    <div style="font-size:10px;color:#94a3b8;margin-top:4px;">以上按钮控制的是安全仿真行为树（19095），3D 机器人只随行为树节点状态运动，绝不触碰真机。</div>
+  </div>
+  <div class="info" id="kinInfo"></div>
+</div>
+<div id="infoRight">
+  <div style="font-weight:bold;color:#93c5fd;margin-bottom:5px;">实时行为树镜像（来自看板状态）</div>
+  <div id="btMirror" style="font-size:11px;">正在连接行为树状态源…</div>
+  <div style="border-top:1px solid #24406b;margin-top:8px;padding-top:7px;color:#94a3b8;font-size:11px">
+    <div>● 橙色地面方框：取货站点 · 蓝色地面方框：放置站点</div>
+    <div>● 绿色环：机械臂内圈边界 S≈136mm</div>
+    <div>● 黄色环：机械臂外圈极限 S≈345mm</div>
+    <div>● 同目录已导出 STL / OBJ / URDF 模型文件</div>
+  </div>
+</div>
+<div id="btBanner">正在加载三维场景…</div>
+
+<script>
+const LA = 142.07, UA = 158.81, L1 = 106.6, L2 = 13.2, HO = 74.55, FO = 56.65;
+const KX = 9.2, KY = 1.3, R_REF = Math.atan2(309.9, -97.3) * 180 / Math.PI;
+const Z_SHIFT = 137.5;
+const ZMOUNT = 210.0;
+
+function ikFwAngles(x, y, z) {
+  // Exact port of firmware inverse_kinematics (Marlin_main.cpp:1825) with EEPROM HO=74.55, FO=56.65
+  const zIn = (z + HO - L1) / LA;
+  const xx = Math.max(0.01, x);
+  let angleRot;
+  if (Math.abs(y) < 1e-9) angleRot = 90.0;
+  else if (y < 0) angleRot = -Math.atan(xx / y) * 57.2958;
+  else angleRot = 180.0 - Math.atan(xx / y) * 57.2958;
+  const xIn = (xx / Math.sin(angleRot / 57.2958) - L2 - FO) / LA;
+  const phi = Math.atan2(zIn, xIn) * 57.2958;
+  const sz = Math.sqrt(zIn * zIn + xIn * xIn);
+  const UL = UA / LA;
+  const c1 = Math.max(-1, Math.min(1, (sz * sz + UL * UL - 1) / (2 * UL * sz)));
+  const c2 = Math.max(-1, Math.min(1, (sz * sz + 1 - UL * UL) / (2 * sz)));
+  const angleRight = Math.acos(c1) * 57.2958 - phi;
+  const angleLeft = Math.acos(c2) * 57.2958 + phi;
+  return [angleRot, angleLeft, angleRight];
+}
+
+function kinematicsLocal(x, y, z) {
+  // Exact firmware getXYZFromAngle forward chain:
+  //   stretch = LA*cos(left) + UA*cos(right) + L2 + FO, height = LA*sin(left) - UA*sin(right) + L1
+  //   P2220 = (stretch*sin(rot), -stretch*cos(rot), height - HO)
+  // Lower arm vector = LA*(cos left, sin left); Upper arm vector = UA*(cos right, -sin right) -> end is exact P2220!
+  const ang = ikFwAngles(x, y, z);
+  const rotR = ang[0] * Math.PI / 180, lR = ang[1] * Math.PI / 180, rR = ang[2] * Math.PI / 180;
+  const ux = Math.sin(rotR), uy = -Math.cos(rotR);  // radial unit vector matching firmware x,y convention
+  const O_s = [(L2 + FO) * ux, (L2 + FO) * uy, (L1 - HO) + Z_SHIFT];
+  const O_e = [O_s[0] + LA * Math.cos(lR) * ux, O_s[1] + LA * Math.cos(lR) * uy, O_s[2] + LA * Math.sin(lR)];
+  const O_w = [O_e[0] + UA * Math.cos(rR) * ux, O_e[1] + UA * Math.cos(rR) * uy, O_e[2] - UA * Math.sin(rR)];
+  const rCur = Math.atan2(x, -y), dAng = rCur - (R_REF * Math.PI / 180);
+  const dxk = KX * Math.cos(dAng) - KY * Math.sin(dAng);
+  const dyk = KX * Math.sin(dAng) + KY * Math.cos(dAng);
+  const Tip = [x - dxk, y - dyk, z + Z_SHIFT];
+  return { O_s, O_e, O_w, Tip, P2220: [x, y, z + Z_SHIFT], anglesDeg: ang, S: Math.hypot(x, y) };
+}
+
+let TRI = [];
+function pushTri(a, b, c, col) {
+  const ux = b[0]-a[0], uy = b[1]-a[1], uz = b[2]-a[2], vx = c[0]-a[0], vy = c[1]-a[1], vz = c[2]-a[2];
+  let nx = uy*vz - uz*vy, ny = uz*vx - ux*vz, nz = ux*vy - uy*vx;
+  const nl = Math.hypot(nx, ny, nz) || 1.0; nx/=nl; ny/=nl; nz/=nl;
+  for (const p of [a, b, c]) TRI.push(p[0], p[1], p[2], nx, ny, nz, col[0], col[1], col[2]);
+}
+function pushQuad(a, b, c, d, col) { pushTri(a,b,c,col); pushTri(a,c,d,col); }
+function box(cx, cy, cz, sx, sy, sz, col, rz=0) {
+  const hx=sx/2, hy=sy/2, hz=sz/2;
+  const pts=[[-hx,-hy,-hz],[hx,-hy,-hz],[hx,hy,-hz],[-hx,hy,-hz],[-hx,-hy,hz],[hx,-hy,hz],[hx,hy,hz],[-hx,hy,hz]];
+  const cr=Math.cos(rz), sr=Math.sin(rz);
+  const P=pts.map(([x,y,z])=>[cx+x*cr-y*sr, cy+x*sr+y*cr, cz+z]);
+  for (const [a,b,c,d] of [[0,1,2,3],[4,7,6,5],[0,4,5,1],[1,5,6,2],[2,6,7,3],[4,0,3,7]]) pushQuad(P[a],P[b],P[c],P[d],col);
+}
+function cyl(p0, p1, r0, r1, col, seg=22) {
+  if (r1===undefined) r1=r0;
+  const dx=p1[0]-p0[0], dy=p1[1]-p0[1], dz=p1[2]-p0[2], L=Math.hypot(dx,dy,dz);
+  if (L<1e-5) return;
+  const ux=dx/L, uy=dy/L, uz=dz/L;
+  let tx=0, ty=0, tz=1; if (Math.abs(uz)>=0.9) { tx=1; tz=0; }
+  let n1x=uy*tz-uz*ty, n1y=uz*tx-ux*tz, n1z=ux*ty-uy*tx;
+  const nl=Math.hypot(n1x,n1y,n1z); n1x/=nl; n1y/=nl; n1z/=nl;
+  const n2x=uy*n1z-uz*n1y, n2y=uz*n1x-ux*n1z, n2z=ux*n1y-uy*n1x;
+  const r0s=[], r1s=[];
+  for (let i=0;i<seg;i++) {
+    const a=2*Math.PI*i/seg, ca=Math.cos(a), sa=Math.sin(a);
+    const ox=ca*n1x+sa*n2x, oy=ca*n1y+sa*n2y, oz=ca*n1z+sa*n2z;
+    r0s.push([p0[0]+r0*ox,p0[1]+r0*oy,p0[2]+r0*oz]);
+    r1s.push([p1[0]+r1*ox,p1[1]+r1*oy,p1[2]+r1*oz]);
+  }
+  for (let i=0;i<seg;i++) {
+    const j=(i+1)%seg;
+    pushQuad(r0s[i], r0s[j], r1s[j], r1s[i], col);
+    pushTri(p0, r0s[j], r0s[i], col);
+    pushTri(p1, r1s[i], r1s[j], col);
+  }
+}
+function ringAt(cx, cy, rad, width, z, col) {
+  const seg=80;
+  for (let i=0;i<seg;i++) {
+    const a0=2*Math.PI*i/seg, a1=2*Math.PI*(i+1)/seg, rIn=rad-width/2, rOut=rad+width/2;
+    pushQuad([cx+rIn*Math.cos(a0),cy+rIn*Math.sin(a0),z],[cx+rOut*Math.cos(a0),cy+rOut*Math.sin(a0),z],[cx+rOut*Math.cos(a1),cy+rOut*Math.sin(a1),z],[cx+rIn*Math.cos(a1),cy+rIn*Math.sin(a1),z],col);
+  }
+}
+
+const C_ALU=[0.72,0.77,0.84], C_DARK=[0.28,0.31,0.38], C_OR=[0.96,0.45,0.13], C_CUP=[0.96,0.96,0.97];
+const PICK_ST = [420, -40], PLACE_ST = [420, 230];
+
+let vis = { cx: 0, cy: 0, p2220: [250, 0, 40], holdingBox: false, boxPos: [PICK_ST[0], PICK_ST[1], 47.5] };
+let target = { cx: 0, cy: 0, p2220: [250, 0, 40], holdingBox: false, boxPos: [PICK_ST[0], PICK_ST[1], 47.5] };
+let mode = 'bt', btUrl = (location.protocol.startsWith('http') ? location.origin : ('http://' + location.hostname + ':19095')), liveWS = null, anim = null;
+
+function applyBtUrl() { btUrl = document.getElementById('btUrlInput').value.trim().replace(/\/+$/, ''); }
+function sendBtScen(n) { fetch(btUrl + '/cmd?scen=' + n).catch(()=>{}); }
+
+function setMode(m) {
+  mode = m;
+  document.getElementById('btnModeBt').className = m==='bt' ? 'on' : '';
+  document.getElementById('btnModeManual').className = m==='manual' ? 'on' : '';
+  document.getElementById('btnModeLive').className = m==='live' ? 'on' : '';
+  document.getElementById('manualPanel').style.display = (m==='manual'||m==='live') ? 'block' : 'none';
+  document.getElementById('btPanel').style.display = m==='bt' ? 'block' : 'none';
+  if (m === 'live') connectLive(); else disconnectLive();
+  if (m === 'manual') { vis.cx = 0; vis.cy = 0; vis.holdingBox = false; vis.boxPos = [265, 100, 47.5]; vis.p2220 = currentSlidersP2220(); }
+  const banner = document.getElementById('btBanner');
+  if (m !== 'bt') { banner.textContent = m==='live' ? '真机只读遥测模式（仅订阅 9092 广播，不发送任何指令）' : '手动滑条模式（纯三维模型演示，不连接真机）'; banner.className = ''; }
+}
+
+function findNodes(n, name, out=[]) { if (!n) return out; if (n.name === name) out.push(n); for (const c of (n.children||[])) findNodes(c, name, out); return out; }
+
+function pollBt() {
+  if (mode !== 'bt') return;
+  fetch(btUrl + '/state').then(r => r.json()).then(d => updateFromBt(d)).catch(() => {
+    document.getElementById('btMirror').textContent = '无法连接行为树状态源 (' + btUrl + ')';
+  });
+}
+
+function updateFromBt(d) {
+  const cable = !!(d.bb && d.bb.cable_present);
+  const pumping = !!(d.bb && d.bb.pump_holding);
+  const runNames = [];
+  (function walk(n){ if(!n) return; if(n.status==='RUNNING') runNames.push(n.name); (n.children||[]).forEach(walk); })(d.tree);
+  const prio = ['DoPickAtTarget','DoPlaceAtTarget','NavToPickSite','NavToPlaceSite','WaitSettledAtPick','WaitSettledAtPlace'];
+  const runningNode = prio.find(x => runNames.includes(x)) || '';
+
+  target.cx = PICK_ST[0] - 255; target.cy = PICK_ST[1];
+  target.p2220 = [245, 0, 42];
+  target.holdingBox = false;
+  target.boxPos = [PICK_ST[0], PICK_ST[1], 47.5];
+
+  let st = '待命（行为树循环演示中）';
+  if (d.scen_id === 2) {
+    target.cx = 0; target.cy = 0; target.p2220 = [245, 0, 40];
+    target.holdingBox = false; target.boxPos = [PICK_ST[0], PICK_ST[1], 47.5];
+    st = 'S2 插网线锁死：网线联锁触发，底盘原地不动（导航次数=0）';
+  } else if (d.scen_id === 7) {
+    target.cx = PICK_ST[0] - 255; target.cy = PICK_ST[1];
+    target.p2220 = [250, 0, ((d.stats||{}).pick_calls||0) > 0 ? -45 : 40];
+    target.holdingBox = false; target.boxPos = [PICK_ST[0], PICK_ST[1], 47.5];
+    st = 'S7 全部吸空：重试耗尽后返回失败，不执行搬运放置';
+  } else {
+    if (runningNode === 'NavToPickSite') {
+      target.cx = PICK_ST[0] - 255; target.cy = PICK_ST[1]; target.p2220 = [245, 0, 40];
+      st = '阶段 1：移动底盘驶向取货站点（NavToPickSite）';
+    } else if (runningNode === 'WaitSettledAtPick') {
+      target.cx = PICK_ST[0] - 255; target.cy = PICK_ST[1]; target.p2220 = [250, 0, 34];
+      st = '阶段 2：到点停稳确认（WaitRobotSettled 速度<0.03m/s 才放行）';
+    } else if (runningNode === 'DoPickAtTarget') {
+      target.cx = PICK_ST[0] - 255; target.cy = PICK_ST[1];
+      if (pumping) { target.p2220 = [250, 0, 40]; target.holdingBox = true; st = '阶段 3b：吸起自检已通过，举升保持吸附'; }
+      else { target.p2220 = [250, 0, -52]; target.holdingBox = false; target.boxPos = [PICK_ST[0], PICK_ST[1], 47.5]; st = '阶段 3a：吸嘴垂直下压盒心密封（BridgePickAt）'; }
+    } else if (runningNode === 'NavToPlaceSite') {
+      target.cx = PLACE_ST[0] - 255; target.cy = PLACE_ST[1];
+      target.p2220 = [250, 0, 40]; target.holdingBox = true;
+      st = '阶段 4：吸住盒子携物导航前往放置点（NavToPlaceSite）';
+    } else if (runningNode === 'WaitSettledAtPlace') {
+      target.cx = PLACE_ST[0] - 255; target.cy = PLACE_ST[1];
+      target.p2220 = [250, 0, 35]; target.holdingBox = true;
+      st = '阶段 4.5：放置前停稳确认，防止惯性偏移';
+    } else if (runningNode === 'DoPlaceAtTarget') {
+      target.cx = PLACE_ST[0] - 255; target.cy = PLACE_ST[1];
+      target.p2220 = [250, 0, -40]; target.holdingBox = false;
+      target.boxPos = [PLACE_ST[0], PLACE_ST[1], 47.5];
+      st = '阶段 5：下降轻放与松泵脱离（BridgePlaceAt）';
+    } else {
+      const plDone = (d.bb && d.bb.mission_result === 'DONE');
+      if (pumping) {
+        target.cx = PICK_ST[0] - 255; target.cy = PICK_ST[1]; target.p2220 = [250, 0, 40]; target.holdingBox = true;
+        st = '已吸起在持（等待进入下一动作节点）';
+      } else {
+        target.cx = plDone ? (PLACE_ST[0]-255) : (PICK_ST[0]-255);
+        target.cy = plDone ? PLACE_ST[1] : PICK_ST[1];
+        target.p2220 = [245, 0, 42]; target.holdingBox = false;
+        target.boxPos = plDone ? [PLACE_ST[0], PLACE_ST[1], 47.5] : [PICK_ST[0], PICK_ST[1], 47.5];
+        st = plDone ? '搬运任务完成（mission_result=DONE）' : '场景切换/初始化中';
+      }
+    }
+    if (cable && d.scen_id === 6) {
+      target.cx = vis.cx; target.cy = vis.cy;
+      target.holdingBox = true;
+      st = '⛔ S6 途中插回网线急停：导航立即被抢占取消，气泵保持吸附不掉盒！';
+    }
+  }
+
+  const banner = document.getElementById('btBanner');
+  banner.textContent = (d.title || '') + ' ｜ ' + st;
+  banner.className = cable ? 'danger' : '';
+
+  document.getElementById('btMirror').innerHTML =
+    '<b style="color:#7dd3fc">' + (d.title || '') + '</b><br>' +
+    '状态：' + (d.running ? '运行中 RUNNING' : '定格展示') + ' · 仿真 t=' + (d.sim_t_s||0).toFixed(1) + 's<br>' +
+    '当前动作节点：<span class="pill" style="border-color:#38bdf8;color:#7dd3fc">' + (runningNode || (d.running?'准备/监控':'无（已完成）')) + '</span><br>' +
+    '网线：' + (cable ? '<b style="color:#f87171">插着（锁定）</b>' : '<b style="color:#4ade80">未插（允许）</b>') +
+    ' ｜ 气泵：' + (pumping ? '<b style="color:#4ade80">吸附中</b>' : '关') + '<br>' +
+    '统计：导航 ' + ((d.stats||{}).nav_starts||0) + '（取消 ' + ((d.stats||{}).nav_cancels||0) + '）· 抓 ' + ((d.stats||{}).pick_calls||0) + ' · 放 ' + ((d.stats||{}).place_calls||0);
+}
+
+function buildSceneWorld() {
+  TRI = [];
+  box(200, 80, -3, 1000, 1000, 6, [0.16, 0.21, 0.29]);
+  for (let gx=-250; gx<=650; gx+=50) box(gx, 80, 0.2, gx%100===0?1.8:0.9, 980, 0.4, gx%100===0?[0.32,0.40,0.52]:[0.24,0.30,0.40]);
+  for (let gy=-370; gy<=530; gy+=50) box(200, gy, 0.2, 980, gy%100===0?1.8:0.9, 0.4, gy%100===0?[0.32,0.40,0.52]:[0.24,0.30,0.40]);
+
+  for (const [sx, sy, col] of [[PICK_ST[0], PICK_ST[1], [1.0,0.65,0.10]], [PLACE_ST[0], PLACE_ST[1], [0.15,0.65,1.0]]]) {
+    box(sx, sy-68, 1.5, 140, 8, 3, col); box(sx, sy+68, 1.5, 140, 8, 3, col);
+    box(sx-68, sy, 1.5, 8, 128, 3, col); box(sx+68, sy, 1.5, 8, 128, 3, col);
+    for (const [ox, oy] of [[-68,-68],[68,-68],[-68,68],[68,68]]) cyl([sx+ox,sy+oy,2],[sx+ox,sy+oy,110],5,5,col,12);
+  }
+
+  const cx = vis.cx, cy = vis.cy;
+  box(cx, cy, 88, 380, 400, 96, [0.17, 0.20, 0.26]);
+  box(cx, cy, 140, 340, 360, 10, [0.27, 0.31, 0.39]);
+  for (const [wx, wy] of [[-135,-210],[-135,210],[135,-210],[135,210]]) cyl([cx+wx, cy+wy-20, 50], [cx+wx, cy+wy+20, 50], 50, 50, [0.09,0.10,0.13], 20);
+  box(cx, cy, (150 + ZMOUNT)/2, 135, 135, ZMOUNT - 150, [0.23, 0.26, 0.32]);
+
+  const aw = Pl => [cx + Pl[0], cy + Pl[1], ZMOUNT + (Pl[2] - Z_SHIFT)];
+  const k = kinematicsLocal(vis.p2220[0], vis.p2220[1], vis.p2220[2]);
+  const OsW = aw(k.O_s), OeW = aw(k.O_e), OwW = aw(k.O_w), TipW = aw(k.Tip);
+
+  cyl([cx,cy,ZMOUNT],[cx,cy,ZMOUNT+16],56,56,C_DARK,32);
+  cyl([cx,cy,ZMOUNT+16],OsW,29,28,C_ALU,28);
+  cyl([cx,cy,ZMOUNT+20],[cx,cy,ZMOUNT+32],32,32,C_OR,28);
+  ringAt(cx, cy, 136, 4, 1.3, [0.13,0.77,0.37]);
+  ringAt(cx, cy, 345, 4, 1.3, [0.92,0.70,0.14]);
+
+  cyl(OsW, OeW, 12.5, 12.0, C_ALU, 22);
+  cyl(OeW, OwW, 11.0, 9.5, C_ALU, 22);
+  cyl([OeW[0],OeW[1],OeW[2]-12],[OeW[0],OeW[1],OeW[2]+12], 18, 18, C_OR, 22);
+  const PadW = [TipW[0], TipW[1], TipW[2] + 58.0];
+  cyl(OwW, PadW, 10.0, 9.0, [0.55,0.58,0.63], 20);
+  cyl(PadW, [TipW[0], TipW[1], TipW[2]+18], 7.0, 7.0, [0.36,0.38,0.43], 20);
+  cyl([TipW[0],TipW[1],TipW[2]+16],[TipW[0],TipW[1],TipW[2]+26], 14, 14, C_DARK, 20);
+  cyl([TipW[0],TipW[1],TipW[2]+20],[TipW[0],TipW[1],TipW[2]+3],8.5,21,C_CUP,30);
+  cyl([TipW[0],TipW[1],TipW[2]+3],TipW,21,21.5,C_CUP,30);
+
+  if (vis.holdingBox) {
+    box(TipW[0], TipW[1], TipW[2] - 47.5, 100, 100, 95, [0.90, 0.91, 0.93]);
+    box(TipW[0], TipW[1], TipW[2] - 0.5, 64, 64, 1.5, [0.96, 0.74, 0.16]);
+  } else {
+    const [bx, by, bz] = vis.boxPos;
+    box(bx, by, bz, 100, 100, 95, [0.90, 0.91, 0.93]);
+    box(bx, by, bz + 48.2, 64, 64, 1.5, [0.96, 0.74, 0.16]);
+  }
+}
+
+const canvas = document.getElementById('glc');
+const gl = canvas.getContext('webgl', { antialias: true });
+const VS = `attribute vec3 aPos; attribute vec3 aNorm; attribute vec3 aCol; uniform mat4 uMVP; varying vec3 vNorm; varying vec3 vCol; varying vec3 vPos; void main(){ vPos=aPos; vNorm=aNorm; vCol=aCol; gl_Position=uMVP*vec4(aPos,1.0); }`;
+const FS = `precision mediump float; varying vec3 vNorm; varying vec3 vCol; varying vec3 vPos; uniform vec3 uEye;
+void main(){ vec3 N=normalize(vNorm); vec3 L1=normalize(vec3(0.35,0.55,0.95)), L2=normalize(vec3(-0.5,-0.4,0.5));
+float d1=max(dot(N,L1),0.0), d2=max(dot(N,L2),0.0); vec3 V=normalize(uEye-vPos), H=normalize(L1+V);
+float spec=pow(max(dot(N,H),0.0),32.0)*0.22; vec3 c=vCol*(0.44+0.68*d1+0.24*d2)+vec3(spec);
+float dist=length(uEye-vPos), fog=clamp((dist-1100.0)/2200.0,0.0,0.45); gl_FragColor=vec4(mix(c,vec3(0.04,0.07,0.12),fog),1.0); }`;
+function compile(t,s){ const sh=gl.createShader(t); gl.shaderSource(sh,s); gl.compileShader(sh); if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh)); return sh; }
+const prog=gl.createProgram(); gl.attachShader(prog,compile(gl.VERTEX_SHADER,VS)); gl.attachShader(prog,compile(gl.FRAGMENT_SHADER,FS)); gl.linkProgram(prog); gl.useProgram(prog);
+const locPos=gl.getAttribLocation(prog,'aPos'),locNorm=gl.getAttribLocation(prog,'aNorm'),locCol=gl.getAttribLocation(prog,'aCol'),uMVP=gl.getUniformLocation(prog,'uMVP'),uEye=gl.getUniformLocation(prog,'uEye');
+const buf=gl.createBuffer(); let countVerts=0;
+function matMul(a,b){const o=new Float32Array(16);for(let i=0;i<4;i++)for(let j=0;j<4;j++){let s=0;for(let k=0;k<4;k++)s+=a[i+k*4]*b[j*4+k];o[j*4+i]=s;}return o;}
+function perspective(f,a,n,fr){const t=1/Math.tan(f/2),nf=1/(n-fr);return new Float32Array([t/a,0,0,0,0,t,0,0,0,0,(fr+n)*nf,-1,0,0,2*fr*n*nf,0]);}
+function lookAt(e,tg,u){let zx=e[0]-tg[0],zy=e[1]-tg[1],zz=e[2]-tg[2],l=Math.hypot(zx,zy,zz);zx/=l;zy/=l;zz/=l;let xx=u[1]*zz-u[2]*zy,xy=u[2]*zx-u[0]*zz,xz=u[0]*zy-u[1]*zx;l=Math.hypot(xx,xy,xz);xx/=l;xy/=l;xz/=l;const yx=zy*xz-zz*xy,yy=zz*xx-zx*xz,yz=zx*xy-zy*xx;return new Float32Array([xx,yx,zx,0,xy,yy,zy,0,xz,yz,zz,0,-(xx*e[0]+xy*e[1]+xz*e[2]),-(yx*e[0]+yy*e[1]+yz*e[2]),-(zx*e[0]+zy*e[1]+zz*e[2]),1]);}
+let camYaw=-0.85, camPitch=0.50, camDist=1420, camTarget=[220, 90, 150];
+function uploadMesh(){const a=new Float32Array(TRI);countVerts=a.length/9;gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,a,gl.DYNAMIC_DRAW);}
+let dragBtn=-1,lastX=0,lastY=0;
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('mousedown',e=>{dragBtn=e.button;lastX=e.clientX;lastY=e.clientY;});
+window.addEventListener('mouseup',()=>dragBtn=-1);
+window.addEventListener('mousemove',e=>{if(dragBtn<0)return;const dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;if(dragBtn===0&&!e.shiftKey){camYaw+=dx*0.0065;camPitch=Math.max(0.03,Math.min(1.55,camPitch+dy*0.006));}else{const s=camDist*0.0016;camTarget[0]-=Math.cos(camYaw)*dx*s;camTarget[1]-=Math.sin(camYaw)*dx*s;camTarget[2]+=dy*s;}});
+canvas.addEventListener('wheel',e=>{camDist=Math.max(250,Math.min(4000,camDist*(1+e.deltaY*0.001)));e.preventDefault();},{passive:false});
+
+function currentSlidersP2220(){const R=parseFloat(document.getElementById('sR').value),S=parseFloat(document.getElementById('sS').value),Z=parseFloat(document.getElementById('sZ').value),rad=R*Math.PI/180;return[S*Math.sin(rad),-S*Math.cos(rad),Z];}
+['sR','sS','sZ'].forEach(id=>document.getElementById(id).addEventListener('input',()=>{anim=null;if(mode!=='manual')setMode('manual');vis.p2220=currentSlidersP2220();buildSceneWorld();uploadMesh();}));
+function playDemo(){setMode('manual');anim={t0:performance.now(),dur:6000};}
+function connectLive(){disconnectLive();try{liveWS=new WebSocket('ws://'+location.hostname+':9092');liveWS.onmessage=ev=>{try{const d=JSON.parse(ev.data);if(d.xyz){vis.p2220=[d.xyz.X,d.xyz.Y,d.xyz.Z];buildSceneWorld();uploadMesh();}}catch(e){}};}catch(e){}}
+function disconnectLive(){if(liveWS){try{liveWS.close();}catch(e){}liveWS=null;}}
+
+function renderLoop(){
+  const dpr=window.devicePixelRatio||1,w=Math.floor(window.innerWidth*dpr),h=Math.floor(window.innerHeight*dpr);
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+  gl.viewport(0,0,w,h);
+  if(mode==='bt'){
+    const a=0.08;
+    vis.cx+=(target.cx-vis.cx)*a; vis.cy+=(target.cy-vis.cy)*a;
+    for(let i=0;i<3;i++) vis.p2220[i]+=(target.p2220[i]-vis.p2220[i])*0.12;
+    if(target.holdingBox!==vis.holdingBox) vis.holdingBox=target.holdingBox;
+    if(!vis.holdingBox && target.boxPos) for(let i=0;i<3;i++) vis.boxPos[i]+=(target.boxPos[i]-vis.boxPos[i])*0.25;
+    buildSceneWorld(); uploadMesh();
+  } else if(mode==='manual' && anim){
+    const u=(performance.now()-anim.t0)/anim.dur;
+    if(u>=1) anim=null; else{
+      const pts=[[85,230,45],[100,255,-50],[100,255,42],[62,255,42],[62,248,-48],[62,248,35],[72.5,262,32]];
+      const n=pts.length-1,f=u*n,i=Math.min(n-1,Math.floor(f)),t=f-i,st=t*t*(3-2*t),a=pts[i],b=pts[i+1];
+      const R=a[0]+(b[0]-a[0])*st,S=a[1]+(b[1]-a[1])*st,Z=a[2]+(b[2]-a[2])*st;
+      document.getElementById('sR').value=R.toFixed(1);document.getElementById('sS').value=S.toFixed(0);document.getElementById('sZ').value=Z.toFixed(1);
+      vis.p2220=currentSlidersP2220();buildSceneWorld();uploadMesh();
+    }
+  }
+  if(mode==='manual'){
+    document.getElementById('vR').textContent=parseFloat(document.getElementById('sR').value).toFixed(1)+'°';
+    document.getElementById('vS').textContent=parseFloat(document.getElementById('sS').value).toFixed(0);
+    document.getElementById('vZ').textContent=parseFloat(document.getElementById('sZ').value).toFixed(1);
+  }
+  document.getElementById('kinInfo').innerHTML=(mode==='bt'?'【行为树实时驱动 3D 仿真】':(mode==='live'?'【真机只读遥测跟随】':'【手动滑条演示】'))+
+    '<br>P2220 局部: X='+vis.p2220[0].toFixed(1)+' Y='+vis.p2220[1].toFixed(1)+' Z='+vis.p2220[2].toFixed(1)+
+    '<br>底盘三维坐标: ('+(vis.cx/100).toFixed(2)+', '+(vis.cy/100).toFixed(2)+') m';
+  const eye=[camTarget[0]+camDist*Math.cos(camPitch)*Math.cos(camYaw),camTarget[1]+camDist*Math.cos(camPitch)*Math.sin(camYaw),camTarget[2]+camDist*Math.sin(camPitch)];
+  const mvp=matMul(perspective(45*Math.PI/180,w/h,5,9000),lookAt(eye,camTarget,[0,0,1]));
+  gl.clearColor(0.04,0.07,0.12,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.useProgram(prog);
+  gl.uniformMatrix4fv(uMVP,false,mvp);gl.uniform3f(uEye,eye[0],eye[1],eye[2]);gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  gl.enableVertexAttribArray(locPos);gl.vertexAttribPointer(locPos,3,gl.FLOAT,false,36,0);
+  gl.enableVertexAttribArray(locNorm);gl.vertexAttribPointer(locNorm,3,gl.FLOAT,false,36,12);
+  gl.enableVertexAttribArray(locCol);gl.vertexAttribPointer(locCol,3,gl.FLOAT,false,36,24);
+  gl.drawArrays(gl.TRIANGLES,0,countVerts);
+  requestAnimationFrame(renderLoop);
+}
+
+if(location.port==='19095'){btUrl=location.protocol+'//'+location.hostname+':19095';document.getElementById('btUrlInput').value=btUrl;}
+buildSceneWorld();uploadMesh();renderLoop();
+setInterval(pollBt,150);pollBt();
+</script>
+</body>
+</html>

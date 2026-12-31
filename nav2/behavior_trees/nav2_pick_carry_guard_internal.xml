@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Nav2 bt_navigator 内部「两段式粗精导航 + 到站视觉重定位 + 桥端抓放」完整行为树（已在隔离域 ROS_DOMAIN_ID=79 真 bt_navigator 实测 status=4 SUCCEEDED）。
+  加载前提：
+    plugin_lib_names 包含短名：pick_safety_bt, arm_bridge_bt, odom_io_bt（以及 ComputePathToPose / FollowPath 对应 Nav2 插件）
+    LD_LIBRARY_PATH 包含：<behavior_tree/build>:/opt/ros/humble/lib
+  注意：内部 XML 只能用 ComputePathToPose / FollowPath 导航，禁止直接写 NavigateToPose（防止自调用 bt_navigator 自身卡死）。
+  安全默认：CableSafetyGate mode="sysfs" iface="enp114s0" 读取 NUC 真实网线插拔状态——只要插网线立刻 ABORTED（车在原地 0.00m 不动）。
+  如需在隔离仿真（sim_chassis 在独立 ROS_DOMAIN_ID 下）测试不插网线分支，可把下面两个 mode="sysfs" 改为 mode="blackboard" cable_present="false"。
+-->
+<root main_tree_to_execute="FullMobilePickPlaceCarryGuard" BTCPP_format="3">
+  <BehaviorTree ID="FullMobilePickPlaceCarryGuard">
+    <Parallel name="SafetyParallel" success_threshold="1" failure_threshold="1">
+      <KeepRunningUntilFailure name="CableMonitorKeep">
+        <CableSafetyGate mode="sysfs" iface="enp114s0"/>
+      </KeepRunningUntilFailure>
+      <!-- 携物掉盒监控：桥在 task_holding=True 且非抓放任务执行中时通过深度环带测高确认盒子仍在吸盘上；意外掉盒立即 FAILURE 抢占停车 -->
+      <KeepRunningUntilFailure name="CarryGuardKeep">
+        <BridgeCarryWatch name="MonitorCarryDrop" enabled="true" bridge_host="127.0.0.1" bridge_port="9092"
+                          interval_ms="300" stale_timeout_ms="3000" fail_on_timeout="false" carry_msg="{carry_msg}"/>
+      </KeepRunningUntilFailure>
+      <Sequence name="NormalMissionSequence">
+        <CableSafetyGate mode="sysfs" iface="enp114s0"/>
+        <!-- 取货站坐标（map 系，米）：换成现场实测停车位 -->
+        <SetMapGoalPose name="WpPickPose" x="-1.5" y="-0.75" yaw="0.0" frame_id="map" pose="{wp_pick}"/>
+        <ComputePathToPose name="PlanPickCoarse" goal="{wp_pick}" path="{p_pick_c}" planner_id="GridBased"/>
+        <FollowPath name="FollowPickCoarse" path="{p_pick_c}" controller_id="FastCruise" goal_checker_id="general_goal_checker"/>
+        <ComputePathToPose name="PlanPickFine" goal="{wp_pick}" path="{p_pick_f}" planner_id="GridBased"/>
+        <FollowPath name="FollowPickFine" path="{p_pick_f}" controller_id="FineDock" goal_checker_id="precise_goal_checker"/>
+        <!-- 基于真实 /odom 的速度停稳确认（订阅速度而不是相信位置容差） -->
+        <RosOdomSettled name="SettleAtPick" odom_topic="/odom" max_lin_vel="0.03" max_ang_vel="0.06" dwell_ms="300" timeout_ms="7000" stale_ms="250" out_wait_ms="{settle_pick_ms}"/>
+        <!-- 视觉先行：向机械臂桥查 DEPTH_BOXES 现场重新定位，吸收底盘到站残差，找不到目标则不启动任何抓臂动作 -->
+        <AcquireBridgeTarget name="AcquireRealBox" sim_mode="false" bridge_host="127.0.0.1" bridge_port="9092" use_ref="false" timeout_ms="4000"
+                             found="{box_found}" target_u="{box_u}" target_v="{box_v}" target_x="{box_x}" target_y="{box_y}" acq_msg="{acq_msg}"/>
+        <RetryUntilSuccessful name="RetryVisualPick" num_attempts="2">
+          <BridgePickAt name="VisualPickOnRealBridge" sim_mode="false" bridge_host="127.0.0.1" bridge_port="9092" use_xy="false"
+                        u="{box_u}" v="{box_v}" timeout_ms="20000" require_verified="true"
+                        lift_verified="{lift_verified}" pick_sec="{pick_sec}" pump_holding="{pump_holding}" arm_msg="{arm_msg}"/>
+        </RetryUntilSuccessful>
+        <!-- 放置站坐标（map 系，米） -->
+        <SetMapGoalPose name="WpPlacePose" x="-3.5" y="-0.75" yaw="0.0" frame_id="map" pose="{wp_place}"/>
+        <ComputePathToPose name="PlanPlaceCoarse" goal="{wp_place}" path="{p_pl_c}" planner_id="GridBased"/>
+        <FollowPath name="FollowPlaceCoarse" path="{p_pl_c}" controller_id="FastCruise" goal_checker_id="general_goal_checker"/>
+        <ComputePathToPose name="PlanPlaceFine" goal="{wp_place}" path="{p_pl_f}" planner_id="GridBased"/>
+        <FollowPath name="FollowPlaceFine" path="{p_pl_f}" controller_id="FineDock" goal_checker_id="precise_goal_checker"/>
+        <RosOdomSettled name="SettleAtPlace" odom_topic="/odom" max_lin_vel="0.03" max_ang_vel="0.06" dwell_ms="300" timeout_ms="7000" stale_ms="250" out_wait_ms="{settle_place_ms}"/>
+        <!-- u/v 为机械臂视野内落点像素；桥端 v1239 已修复地面视差并在放置后深度复检；require_place_verified=true 让复检发现掉盒时直接 FAILURE -->
+        <BridgePlaceAt name="PlaceOnRealBridge" sim_mode="false" bridge_host="127.0.0.1" bridge_port="9092" use_xy="false"
+                       u="355" v="435" timeout_ms="20000" require_place_verified="true" place_ok="{place_ok}" place_verified="{place_verified}" place_sec="{place_sec}"
+                       pump_holding="{pump_holding}" arm_msg="{arm_msg}"/>
+      </Sequence>
+    </Parallel>
+  </BehaviorTree>
+</root>

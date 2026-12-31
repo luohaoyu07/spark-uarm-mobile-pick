@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Outer task behavior tree for integration test (talks to real bt_navigator via ROS2 Action and real bridge via WS DRY_RUN) -->
+<root main_tree_to_execute="OuterMission" BTCPP_format="3">
+  <BehaviorTree ID="OuterMission">
+    <Parallel name="SafetyAndMission" success_threshold="1" failure_threshold="1">
+      <KeepRunningUntilFailure name="CableWatch">
+        <CableSafetyGate name="CableMonitor" mode="blackboard" cable_present="{cable_present}" allow_when_cable="false"/>
+      </KeepRunningUntilFailure>
+
+      <Sequence name="MissionSequence">
+        <CableSafetyGate name="StartCableCheck" mode="blackboard" cable_present="{cable_present}" allow_when_cable="false"/>
+        <!-- Stage 1: Navigate to pick station (1.2m forward in isolated map) -->
+        <RosNavToPose name="OuterNavToPick" x="1.2" y="0.4" yaw="0.0" timeout_ms="45000"/>
+        <!-- Real odometry-based settle check -->
+        <WaitRobotSettled name="OuterSettlePick" max_lin_vel="0.03" max_ang_vel="0.06" dwell_ms="300" timeout_ms="8000"
+                          odom_vel_x="{odom_vel_x}" odom_vel_theta="{odom_vel_theta}"/>
+        <!-- Real bridge protocol pick (bridge in DRY_RUN safe mode, real sim_mode=false in node) -->
+        <BridgePickAt name="OuterPick" x="255.0" y="-20.0" use_xy="true" sim_mode="false"
+                      bridge_host="127.0.0.1" bridge_port="9092" timeout_ms="20000"
+                      lift_verified="{lv}" pump_holding="{pump_holding}" arm_msg="{arm_msg}"/>
+        <!-- Stage 2: Carry to place station (0.6m ahead) -->
+        <RosNavToPose name="OuterNavToPlace" x="1.8" y="-0.3" yaw="0.0" timeout_ms="45000"/>
+        <WaitRobotSettled name="OuterSettlePlace" max_lin_vel="0.03" max_ang_vel="0.06" dwell_ms="300" timeout_ms="8000"
+                          odom_vel_x="{odom_vel_x}" odom_vel_theta="{odom_vel_theta}"/>
+        <BridgePlaceAt name="OuterPlace" x="245.0" y="-25.0" use_xy="true" sim_mode="false"
+                       bridge_host="127.0.0.1" bridge_port="9092" timeout_ms="20000"
+                       place_ok="{pok}" pump_holding="{pump_holding}" arm_msg="{arm_msg}"/>
+        <SetBlackboard name="MarkDone" output_key="mission_ok_str" value="done"/>
+      </Sequence>
+    </Parallel>
+  </BehaviorTree>
+</root>

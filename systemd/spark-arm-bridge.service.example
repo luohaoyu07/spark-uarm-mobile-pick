@@ -1,0 +1,18 @@
+[Unit]
+Description=Spark uArm WebSocket Bridge (9092)
+After=network.target
+
+[Service]
+Type=simple
+User=__USER__
+Environment=FASTDDS_BUILTIN_TRANSPORTS=UDPv4
+WorkingDirectory=__REPO_ROOT__/bridge
+ExecStartPre=-/usr/bin/pkill -f arm_web_bridge[.]py
+ExecStart=/bin/bash -lc "source /opt/ros/humble/setup.bash && cd __REPO_ROOT__/bridge && exec python3 -u arm_web_bridge.py"
+Restart=always
+RestartSec=3
+TimeoutStopSec=10
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

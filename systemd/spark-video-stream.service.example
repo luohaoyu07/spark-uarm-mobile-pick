@@ -1,0 +1,22 @@
+[Unit]
+StartLimitIntervalSec=120
+StartLimitBurst=10
+Description=Spark D435 MJPEG Web Video Stream (port 8080)
+After=network.target spark-camera-d435.service
+Wants=spark-camera-d435.service
+
+[Service]
+Environment=FASTDDS_BUILTIN_TRANSPORTS=UDPv4
+Type=simple
+User=__USER__
+Environment=ROS_DOMAIN_ID=0
+Environment=RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+ExecStartPre=-/usr/bin/pkill -f web_video_serve[r]
+ExecStartPre=/bin/bash -lc "source /opt/ros/humble/setup.bash && exec /usr/bin/python3 __REPO_ROOT__/bridge/wait_camera_rgb.py"
+ExecStart=/bin/bash -lc "source /opt/ros/humble/setup.bash && exec ros2 run web_video_server web_video_server"
+Restart=always
+RestartSec=3
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

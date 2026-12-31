@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>移动拣选行为树 · 实时监控与测试台 (BehaviorTree.CPP + Nav2)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0b1220; color: #e5edf7; font-family: "Microsoft YaHei", "PingFang SC", sans-serif; font-size: 13px; }
+  header { padding: 10px 16px; background: #111d33; border-bottom: 1px solid #1f3355; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 17px; font-weight: 700; color: #7dd3fc; }
+  .tag { padding: 2px 8px; border-radius: 4px; background: #1e293b; border: 1px solid #334155; font-size: 12px; }
+  .btn { background: #1e3a5f; color: #e0f2fe; border: 1px solid #38bdf8; border-radius: 5px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+  .btn:hover { background: #2b527f; }
+  .btn.active { background: #0284c7; color: #fff; }
+  .main { display: grid; grid-template-columns: 61% 39%; gap: 10px; padding: 10px; }
+  .card { background: #0f1a2e; border: 1px solid #1e304d; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+  .card h2 { margin: 0 0 8px 0; font-size: 14px; color: #93c5fd; border-bottom: 1px solid #1e304d; padding-bottom: 6px; }
+  .tree-wrap { overflow-y: auto; overflow-x: hidden; padding: 4px 6px 12px 2px; max-height: 82vh; }
+  .trow { display: flex; align-items: center; margin: 1px 0; position: relative; }
+  .tline { height: 100%; width: 12px; border-left: 2px solid #28446b; margin-right: 4px; flex: 0 0 12px; }
+  .node { flex: 1; display: flex; align-items: center; justify-content: space-between; padding: 2px 10px; border-radius: 5px; border: 1.5px solid #475569; background: #1e293b; line-height: 1.25; transition: all .1s; max-width: 680px; }
+  .node .nname { font-size: 12px; font-weight: 600; color: #e2e8f0; }
+  .node .nstat { font-size: 11px; margin-left: 10px; opacity: .95; font-weight: bold; letter-spacing: .5px; }
+  .tindent { display: flex; margin-left: 16px; border-left: 1px solid #233d63; padding-left: 6px; flex-direction: column; }
+  .tagtype { font-size: 10px; color: #93c5fd; background: #14294a; padding: 1px 6px; border-radius: 4px; margin-left: 8px; font-weight: normal; }
+  .node .subflag { position: absolute; top: -8px; right: -6px; background: #7c3aed; color: #fff; font-size: 9px; padding: 0 4px; border-radius: 3px; }
+  .st-IDLE { border-color: #475569; background: #1e293b; }
+  .st-RUNNING { border-color: #38bdf8; background: #0c3b5e; box-shadow: 0 0 10px rgba(56,189,248,.55); }
+  .st-RUNNING .nstat { color: #7dd3fc; font-weight: bold; }
+  .st-SUCCESS { border-color: #22c55e; background: #0f3d24; }
+  .st-SUCCESS .nstat { color: #4ade80; font-weight: bold; }
+  .st-FAILURE { border-color: #ef4444; background: #4c1515; }
+  .st-FAILURE .nstat { color: #fca5a5; font-weight: bold; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  td { padding: 4px 5px; border-bottom: 1px solid #1b2c47; vertical-align: top; }
+  td.k { color: #93c5fd; width: 42%; }
+  .bad { color: #f87171; font-weight: bold; }
+  .good { color: #4ade80; font-weight: bold; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
+  .stat { background: #13233d; border: 1px solid #24406b; border-radius: 6px; padding: 6px; text-align: center; }
+  .stat .v { font-size: 19px; font-weight: 700; color: #7dd3fc; }
+  .stat .l { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .chk { padding: 4px 0; border-bottom: 1px solid #182840; font-size: 12px; }
+  .logbox { max-height: 180px; overflow-y: auto; font-family: Consolas, monospace; font-size: 11px; background: #09111f; padding: 6px; border-radius: 5px; border: 1px solid #1e304d; }
+  .logline { padding: 1px 0; color: #cbd5e1; }
+  .desc { color: #cbd5e1; font-size: 12px; line-height: 1.5; }
+  .legend span { display: inline-block; margin-right: 10px; font-size: 11px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>移动拣选行为树 · 实时仿真与测试台</h1>
+  <span class="tag" id="clockTag">t = 0.0 s</span>
+  <span class="tag" id="runTag">连接中…</span>
+  <span class="tag" style="color:#fbbf24">安全仿真环境（不连接真车底盘）</span>
+  <button class="btn" onclick="fetch('/cmd?next=1').then(()=>setTimeout(load,150))">下一场景 ▶</button>
+  <a class="btn" href="/3d" target="_blank" style="text-decoration:none;display:inline-block;background:#166534;border-color:#4ade80">打开 3D 数字孪生模型 ↗</a>
+  <span id="scenBtns"></span>
+</header>
+<div style="padding: 8px 16px 0 16px;">
+  <div class="card" style="margin-bottom:0;">
+    <div id="scenTitle" style="font-size:15px;font-weight:bold;color:#38bdf8"></div>
+    <div class="desc" id="scenDesc" style="margin-top:3px"></div>
+    <div class="legend" style="margin-top:5px;color:#94a3b8">
+      <span style="color:#94a3b8">■ IDLE 待命</span>
+      <span style="color:#38bdf8">■ RUNNING 执行中(蓝闪)</span>
+      <span style="color:#4ade80">■ SUCCESS 成功</span>
+      <span style="color:#f87171">■ FAILURE 失败</span>
+      <span style="color:#a78bfa">角标 SubTree = 子树作用域节点</span>
+    </div>
+  </div>
+</div>
+<div class="main">
+  <div class="card">
+    <h2>运行时行为树结构（BehaviorTree.CPP v3.8 实例节点 · 实时状态）</h2>
+    <div class="tree-wrap" id="treeRoot"></div>
+  </div>
+  <div>
+    <div class="card">
+      <h2>黑板 Blackboard 实时共享键值</h2>
+      <table id="bbTable"></table>
+    </div>
+    <div class="card">
+      <h2>执行统计</h2>
+      <div class="stats" id="statsGrid"></div>
+    </div>
+    <div class="card" id="resultCard" style="display:none">
+      <h2>本场景自动断言验收结果</h2>
+      <div id="resultBox"></div>
+    </div>
+    <div class="card">
+      <h2>运行事件时间线（最新在下）</h2>
+      <div class="logbox" id="logBox"></div>
+    </div>
+  </div>
+</div>
+<script>
+function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function renderNode(n, isSubRoot){
+  if(!n) return '';
+  const isSub = isSubRoot || (n.name === 'PickSubTree' || n.name === 'PlaceSubTree');
+  const subBadge = isSub ? '<span class="tagtype" style="color:#c4b5fd;background:#2e1065">SubTree</span>' : '';
+  let html = '<div class="trow"><div class="node st-'+esc(n.status)+'"><div><span class="nname">'+esc(n.name)+'</span>'+subBadge+'</div><div class="nstat">'+esc(n.status)+'</div></div></div>';
+  if(n.children && n.children.length){
+    html += '<div class="tindent">';
+    for(const c of n.children) html += renderNode(c, c.name==='PickSubTree' || c.name==='PlaceSubTree');
+    html += '</div>';
+  }
+  return html;
+}
+
+async function load(){
+  try {
+    const r = await fetch('/state');
+    const d = await r.json();
+    document.getElementById('clockTag').textContent = '仿真时钟 t = ' + (d.sim_t_s||0).toFixed(1) + ' s';
+    document.getElementById('runTag').textContent = d.running ? '● 正在运行' : '■ 场景定格展示';
+    document.getElementById('runTag').style.color = d.running ? '#38bdf8' : '#4ade80';
+    document.getElementById('scenTitle').textContent = d.title || '';
+    document.getElementById('scenDesc').textContent = d.desc || '';
+
+    let btns = '';
+    for(let i=1;i<=7;i++){
+      btns += '<button class="btn '+(d.scen_id===i?'active':'')+'" style="margin-left:3px" onclick="fetch(\'/cmd?scen='+i+'\').then(()=>setTimeout(load,200))">S'+i+'</button>';
+    }
+    document.getElementById('scenBtns').innerHTML = btns;
+
+    if(d.tree){
+      document.getElementById('treeRoot').innerHTML = renderNode(d.tree, false);
+    }
+
+    if(d.bb){
+      const b = d.bb;
+      const rows = [
+        ['cable_present (网线插着)', b.cable_present ? '<span class="bad">true（禁止动车！）</span>' : '<span class="good">false（未插网线）</span>'],
+        ['pump_holding (气泵吸附)', b.pump_holding ? '<span class="good">true（吸附保持中）</span>' : 'false（未吸附/已松泵）'],
+        ['safety_hold_active (安全接管)', b.safety_hold_active ? '<span class="bad">true（安全分支已抢占）</span>' : 'false'],
+        ['odom_vel_x (底盘线速度)', Number(b.odom_vel_x||0).toFixed(3)+' m/s'],
+        ['odom_vel_theta (角速度)', Number(b.odom_vel_theta||0).toFixed(3)+' rad/s'],
+        ['mission_result', esc(b.mission_result||'—')],
+        ['arm_msg (机械臂节点反馈)', esc(b.arm_msg||'—')]
+      ];
+      document.getElementById('bbTable').innerHTML = rows.map(x=>'<tr><td class="k">'+x[0]+'</td><td>'+x[1]+'</td></tr>').join('');
+    }
+
+    if(d.stats){
+      const s = d.stats;
+      const items = [['导航启动',s.nav_starts],['导航被抢占取消',s.nav_cancels],['机械臂抓取次数',s.pick_calls],['机械臂放置次数',s.place_calls]];
+      document.getElementById('statsGrid').innerHTML = items.map(x=>'<div class="stat"><div class="v">'+x[1]+'</div><div class="l">'+x[0]+'</div></div>').join('');
+    }
+
+    const rc = document.getElementById('resultCard');
+    if(d.result){
+      rc.style.display = 'block';
+      const ok = d.result.pass;
+      let h = '<div class="'+(ok?'good':'bad')+'" style="font-size:14px;margin-bottom:6px">'+(ok?'✓ 本场景全部断言通过 PASS':'✗ 本场景存在未通过断言 FAIL')+'（仿真耗时 '+d.result.sim_elapsed_s+' s）</div>';
+      for(const c of d.result.checks){
+        h += '<div class="chk"><span class="'+(c.ok?'good':'bad')+'">'+(c.ok?'✓':'✗')+'</span> '+esc(c.name)+' <span style="color:#94a3b8">（'+esc(c.detail)+'）</span></div>';
+      }
+      document.getElementById('resultBox').innerHTML = h;
+    } else {
+      rc.style.display = 'none';
+    }
+
+    if(d.events){
+      const lb = document.getElementById('logBox');
+      lb.innerHTML = d.events.map(e=>'<div class="logline">'+esc(e)+'</div>').join('');
+      lb.scrollTop = lb.scrollHeight;
+    }
+  } catch(e){
+    document.getElementById('runTag').textContent = '未连接到仿真器 ('+e.message+')';
+  }
+}
+(function(){
+  try {
+    const q = new URLSearchParams(location.search);
+    const sc = q.get('scen');
+    if(sc){ fetch('/cmd?scen=' + encodeURIComponent(sc)).then(()=>setTimeout(load,250)); }
+  } catch(e){}
+})();
+load();
+setInterval(load, 200);
+</script>
+</body>
+</html>

@@ -1,0 +1,2266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Spark-I 遥操作台 · 控车与机械臂</title>
+<style>
+  :root {
+    --bg: #0b0e13; --panel: #11161e; --card: #151c26; --card2: #10151d;
+    --border: #232e3d; --border2: #2f3d50;
+    --fg: #e6edf3; --fg2: #9aa9bc; --fg3: #6c7d92;
+    --accent: #2f81f7; --green: #3fb950; --amber: #e3b341; --red: #f85149; --cyan: #00d5e8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; background: var(--bg); color: var(--fg);
+               font-family: "Segoe UI", "Microsoft YaHei", sans-serif; overflow: hidden; }
+  body { display: grid; grid-template-rows: 54px 1fr 30px; }
+  body.estop { box-shadow: inset 0 0 0 3px var(--red); }
+
+  /* ---- Top bar ---- */
+  #bar { display: flex; align-items: center; gap: 10px; padding: 0 12px;
+         background: linear-gradient(180deg, #171e28, #121821); border-bottom: 1px solid var(--border); z-index: 30; }
+  .brand { display: flex; flex-direction: column; justify-content: center; margin-right: 4px; white-space: nowrap; }
+  .brand b { font-size: 14px; font-weight: 600; letter-spacing: .4px; }
+  .brand small { font-size: 10px; color: var(--fg3); letter-spacing: .3px; }
+  .grp, .seg { display: flex; align-items: center; gap: 4px; }
+  .seg { background: #0d1219; border: 1px solid var(--border); border-radius: 8px; padding: 2px; gap: 2px; }
+  .seg > .lbl { font-size: 11px; color: var(--fg3); padding: 0 6px 0 5px; }
+  .seg button { border-color: transparent; background: transparent; }
+  .seg button.active { background: #1d4ed8; border-color: #3b82f6; color: #fff; }
+  button { background: #1c2532; color: #d5dfec; border: 1px solid #313f52; border-radius: 6px;
+           padding: 5px 11px; cursor: pointer; font-size: 12px; transition: .12s; white-space: nowrap; }
+  button:hover:not(:disabled) { background: #263242; border-color: #4d627b; }
+  button.active { background: rgba(47,129,247,.2); border-color: var(--accent); color: #8cc0ff; font-weight: 600; }
+  button:disabled { opacity: .38; cursor: not-allowed; }
+  #status { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--fg2); white-space: nowrap; }
+  .st { display: inline-flex; align-items: center; gap: 5px; background: #0d1219; border: 1px solid var(--border);
+        border-radius: 999px; padding: 3px 8px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); flex: none; }
+  .dot.on { background: var(--green); box-shadow: 0 0 6px rgba(63,185,80,.7); }
+  .dot.off { background: var(--red); }
+  #ipLabel { font-family: Consolas, monospace; color: var(--fg3); font-size: 10px; margin-left: 2px; }
+  #btnEstop { background: #b91c1c; border: 1px solid #ef4444; color: #fff; font-weight: 700; font-size: 13px;
+              padding: 8px 18px; border-radius: 8px; letter-spacing: 1px; margin-left: 4px; flex: none; }
+  #btnEstop:hover:not(:disabled) { background: #dc2626; border-color: #f87171; }
+  #btnEstop.on { background: #ef4444; border-color: #fecaca; box-shadow: 0 0 14px rgba(239,68,68,.65); }
+  #estopBar { display: none; position: fixed; top: 54px; left: 0; right: 0; z-index: 40; pointer-events: none;
+              background: rgba(185,28,28,.94); color: #fff; font-size: 12px; font-weight: 600; text-align: center; padding: 5px; letter-spacing: .5px; }
+  body.estop #estopBar { display: block; }
+
+  /* ---- Main area ---- */
+  #main { display: flex; gap: 8px; padding: 8px; min-height: 0; }
+  #stage { flex: 1; display: flex; gap: 10px; min-width: 0; min-height: 0; }
+  .pane { flex: 1 1 auto; display: flex; flex-direction: column; background: #070a0e; border: 1px solid var(--border);
+          border-radius: 10px; overflow: hidden; min-width: 0; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
+  #pColor { flex: 1 1 auto; min-width: 0; }
+  .pane.radar { flex: 0 0 clamp(180px, 14.5vw, 236px); min-width: 0; }
+  #pRadar .view { flex: 0 0 auto; width: 100%; aspect-ratio: 1 / 1; height: auto; }
+  .radar-info { flex: 1 1 auto; padding: 9px 10px; background: #0b1017; border-top: 1px solid var(--border);
+                font-size: 11px; color: var(--fg2); line-height: 1.7; }
+  .radar-info b { color: #e2e8f0; font-family: Consolas, monospace; }
+  #pSide { flex: 0 0 24%; min-width: 190px; }
+  body.side-hidden #pSide { display: none; }
+  .mini-btn { padding: 2px 8px !important; font-size: 10px !important; flex: none; border-radius: 5px; }
+  #btnSideRestore { margin-left: 6px; color: #cbd5e1; background: #1e293b; border-color: #334155; }
+  #pickOverlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; }
+  #reachOverlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+  #cvColor { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; display: none; }
+  .info-blk { background: #111a26; border: 1px solid #233247; border-radius: 8px; padding: 9px 10px; margin-bottom: 8px; }
+  .info-title { font-size: 12px; font-weight: 700; color: #e2e8f0; margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between; }
+  .kv-row { display: flex; justify-content: space-between; font-size: 11px; color: #94a3b8; line-height: 1.85; }
+  .kv-row b { color: #e2e8f0; font-weight: 600; }
+  .range-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin: 4px 0 6px; }
+  .range-cell { background: #0b121c; border: 1px solid #263850; border-radius: 7px; padding: 6px 8px; text-align: center; }
+  .range-cell .num { font-size: 20px; font-weight: 800; color: #4ade80; }
+  .range-cell .lab { font-size: 10px; color: #94a3b8; margin-top: 2px; }
+  .box-item { display: flex; align-items: center; justify-content: space-between; padding: 6px 7px; border-radius: 6px; margin-bottom: 5px; background: #0d1622; border: 1px solid #203047; font-size: 11px; }
+  .badge-ok { background: rgba(34,197,94,.2); color: #4ade80; border: 1px solid rgba(34,197,94,.45); border-radius: 4px; padding: 1px 6px; font-size: 10px; }
+  .badge-out { background: rgba(239,68,68,.18); color: #f87171; border: 1px solid rgba(239,68,68,.4); border-radius: 4px; padding: 1px 6px; font-size: 10px; }
+
+  #detOverlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
+  .title { height: 32px; flex: none; padding: 0 10px; background: #131a24; border-bottom: 1px solid var(--border);
+           font-size: 12px; color: var(--fg2); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .title b, .title .t { color: var(--fg); font-weight: 600; }
+  .title .topic { color: var(--fg3); font-size: 10px; font-family: Consolas, monospace; overflow: hidden; text-overflow: ellipsis; }
+  .title .sub { color: var(--fg3); margin-left: auto; font-size: 10px; }
+  .view { flex: 1; display: flex; align-items: center; justify-content: center; position: relative; background: #05070a; overflow: hidden; }
+  #pColor .view { cursor: crosshair; user-select: none; -webkit-user-select: none; touch-action: none; }
+  img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  body.cover img { object-fit: cover; }
+  .hud { position: absolute; pointer-events: none; background: rgba(10,14,20,.8); border: 1px solid rgba(60,76,98,.7);
+         border-radius: 6px; padding: 5px 9px; font-size: 11px; color: #d5e2f0; backdrop-filter: blur(2px); }
+  .hud-tl { left: 10px; top: 10px; display: flex; align-items: center; gap: 8px; }
+  .hud-bl { left: 10px; bottom: 10px; font-size: 10px; color: #b6c6d8; }
+  .tag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 600; }
+  .tag.on { background: rgba(227,179,65,.2); color: #f3c64f; border: 1px solid rgba(227,179,65,.45); }
+  .tag.off { background: rgba(139,155,176,.15); color: #9aa9bc; border: 1px solid rgba(139,155,176,.3); }
+  .mono { font-family: Consolas, "Cascadia Mono", monospace; font-variant-numeric: tabular-nums; }
+  .legend { position: absolute; left: 10px; bottom: 10px; right: 10px; pointer-events: none;
+            background: rgba(10,14,20,.85); border: 1px solid #2c394b; border-radius: 6px; padding: 6px 8px; font-size: 10px; color: #c9d6e5; line-height: 1.6; }
+  .sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+
+  /* ---- Right control sidebar (FAIRINO/Formant modular style) ---- */
+  #armDock { display: none; width: 324px; flex: none; flex-direction: column; gap: 8px; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
+  #armDock.open { display: flex; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 11px; flex: none; }
+  .card.armed { border-color: rgba(227,179,65,.55); }
+  .chead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .chead b { font-size: 13px; font-weight: 600; }
+  .chead .right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .chead button { padding: 3px 8px; font-size: 11px; }
+  .pill { font-size: 10px; padding: 2px 8px; border-radius: 999px; background: #202936; color: var(--fg2); border: 1px solid var(--border2); }
+  .pill.armed { background: rgba(227,179,65,.16); color: var(--amber); border-color: rgba(227,179,65,.5); }
+
+  /* Teleop D-pad (Foxglove style) */
+  .tp-grid { display: flex; align-items: center; gap: 12px; }
+  .dpad { display: grid; grid-template-columns: repeat(3, 42px); grid-template-rows: repeat(3, 33px); gap: 4px; flex: none; }
+  .dpad button { padding: 0; font-size: 13px; font-weight: 700; border-radius: 7px; user-select: none; touch-action: none; background: #1e2836; }
+  .dpad button.pressed, .dpad button:active { background: var(--accent); border-color: #79b0ff; color: #fff; }
+  .dpad .k { font-size: 9px; opacity: .65; font-weight: 400; display: block; line-height: 1; }
+  .dpad .tstop { background: #4c1d24; border-color: #7f2d38; color: #fecaca; font-size: 11px; }
+  .dpad .empty { visibility: hidden; }
+  .tp-info { flex: 1; font-size: 11px; color: var(--fg2); line-height: 1.75; }
+  .tp-info b { color: var(--fg); font-weight: 600; }
+
+  /* Arm telemetry */
+  .pose-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .pose-cell { background: var(--card2); border: 1px solid var(--border); border-radius: 7px; padding: 6px 8px; }
+  .pose-cell label { display: block; font-size: 10px; color: var(--fg3); margin-bottom: 2px; }
+  .pose-cell b { font-family: Consolas, monospace; font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 600; color: #dbeafe; }
+  .pose-cell small { font-size: 10px; color: var(--fg3); margin-left: 3px; }
+  .joint-line { margin-top: 6px; background: var(--card2); border: 1px solid var(--border); border-radius: 7px;
+                padding: 5px 8px; font-size: 11px; color: var(--fg2); display: flex; justify-content: space-between; font-family: Consolas, monospace; font-variant-numeric: tabular-nums; }
+  .joint-line b { color: var(--fg); font-weight: 600; }
+  .gauge-box { background: var(--card2); border: 1px solid var(--border); border-radius: 8px; padding: 4px 6px 6px; margin-top: 6px; text-align: center; }
+  #rGauge { width: 100%; height: 104px; display: block; }
+  .gauge-legend { font-size: 11px; color: var(--fg2); display: flex; justify-content: center; gap: 16px; }
+  .gauge-legend b { color: var(--fg); font-family: Consolas, monospace; font-size: 12px; }
+  .gl-cur { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); margin-right: 4px; }
+  .gl-tgt { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); margin-right: 4px; }
+  .spd-row { display: flex; align-items: center; gap: 4px; margin-top: 7px; background: var(--card2); border: 1px solid var(--border); border-radius: 7px; padding: 3px 5px; }
+  .spd-row .ax { font-size: 11px; color: var(--fg2); margin-right: auto; padding-left: 2px; white-space: nowrap; }
+  .spd-row button { padding: 3px 10px; font-size: 11px; background: transparent; border-color: transparent; }
+  .spd-row button.active { background: rgba(47,129,247,.22); border-color: var(--accent); color: #8cc0ff; }
+  .rstep { display: flex; align-items: center; gap: 5px; margin-top: 7px; }
+  .rstep .ax { font-size: 11px; color: var(--fg2); margin-right: 2px; white-space: nowrap; }
+  .rstep button { flex: 1; padding: 6px 0; font-family: Consolas, monospace; font-size: 12px; font-weight: 600; }
+  .leds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-top: 8px; }
+  .led { display: flex; align-items: center; justify-content: center; gap: 4px; background: var(--card2);
+         border: 1px solid var(--border); border-radius: 6px; padding: 4px 2px; font-size: 10px; color: var(--fg3); }
+  .led i { width: 6px; height: 6px; border-radius: 50%; background: #4b5868; display: inline-block; }
+  .led.on { color: #fde68a; border-color: rgba(227,179,65,.4); }
+  .led.on i { background: var(--amber); box-shadow: 0 0 5px rgba(227,179,65,.8); }
+  .led.ok { color: #86efac; border-color: rgba(63,185,80,.35); }
+  .led.ok i { background: var(--green); }
+  .led.alarm { color: #fca5a5; border-color: rgba(248,81,73,.6); background: rgba(248,81,73,.12); }
+  .led.alarm i { background: var(--red); box-shadow: 0 0 5px rgba(248,81,73,.9); }
+  .btn-row { display: flex; gap: 6px; margin-top: 8px; }
+  .btn-row button { flex: 1; padding: 6px 4px; font-size: 11px; }
+  .btn-row button.warn-off { background: rgba(248,81,73,.14); border-color: rgba(248,81,73,.4); color: #fca5a5; }
+  .hint { margin-top: 6px; font-size: 10px; color: var(--fg3); line-height: 1.55; }
+
+  .log-card { flex: 1 1 100px; min-height: 76px; display: flex; flex-direction: column; }
+  #armLog { flex: 1; min-height: 0; overflow: auto; background: #080b10; border: 1px solid #1e2937; border-radius: 7px;
+            padding: 6px 7px; font-family: Consolas, monospace; font-size: 10px; line-height: 1.5; color: #9fb3c8; white-space: pre-wrap; word-break: break-all; }
+
+  /* Footer */
+  #foot { display: flex; align-items: center; gap: 14px; padding: 0 12px;
+          background: #10151d; border-top: 1px solid var(--border); font-size: 11px; color: var(--fg2); white-space: nowrap; overflow: hidden; }
+  #foot kbd { background: #1c2532; border: 1px solid #36455a; border-bottom-width: 2px; border-radius: 4px;
+              padding: 0 5px; font-size: 10px; color: #e2e8f0; font-family: Consolas, monospace; margin-right: 2px; }
+  #foot .right { margin-left: auto; color: var(--fg3); }
+  @media (max-width: 1280px) {
+    .title .topic { display: none; }
+    #ipLabel { display: none; }
+    #armDock { width: 300px; }
+  }
+  .log-card { flex: 1 1 auto; min-height: 92px; }
+
+  #pVisionPanel #tpCard .dpad { grid-template-columns: repeat(3, 32px); grid-template-rows: repeat(3, 24px); gap: 3px; }
+  #pVisionPanel #tpCard .dpad button { font-size: 12px; }
+  #pVisionPanel #tpCard .tp-grid { gap: 8px; }
+  #tpCard > .chead { cursor: pointer; user-select: none; }
+  #tpCard.force-open .tp-grid { display: flex !important; }
+
+  /* Pick-mode focus: hide manual-only widgets, give space to pick workflow + readable logs */
+  body[data-mode="pick"] #armCard .gauge-box { display: none; }
+  body[data-mode="pick"] #armCard #spdSeg { display: none; }
+  body[data-mode="pick"] #armCard .rstep { display: none; }
+  body[data-mode="pick"] #armCard #btnPump { width: 100%; padding: 6px 4px; font-size: 12px; }
+  body[data-mode="pick"] #tpCard:not(.force-open) .tp-grid { display: none; }
+  body[data-mode="pick"] #tpCard:not(.force-open) > .chead { margin-bottom: 0; }
+  body[data-mode="pick"] #armCard { padding: 9px 11px; }
+  body[data-mode="pick"] .log-card { min-height: 110px; }
+
+  @media (max-height: 820px) {
+    #armDock { gap: 5px; }
+    .card { padding: 6px 9px; }
+    .chead { margin-bottom: 4px; }
+    .dpad { grid-template-columns: repeat(3, 34px); grid-template-rows: repeat(3, 25px); gap: 3px; }
+    .tp-info { font-size: 11px; line-height: 1.42; }
+    .pose-cell { padding: 4px 6px; }
+    .pose-cell b { font-size: 14px; }
+    .joint-line { margin-top: 4px; padding: 3px 6px; font-size: 11px; }
+    .gauge-box { padding: 2px 4px 4px; margin-top: 4px; }
+    #rGauge { height: 66px; }
+    .spd-row { margin-top: 4px; padding: 2px 4px; font-size: 11px; }
+    .spd-row button { padding: 2px 8px; }
+    .rstep { margin-top: 4px; }
+    .rstep button { padding: 3px 0; }
+    .leds { margin-top: 5px; }
+    .led { padding: 2px 2px; font-size: 10px; }
+    .btn-row { margin-top: 5px; }
+    .btn-row button { padding: 4px 4px; font-size: 11px; }
+    .hint { margin-top: 4px; font-size: 10px; line-height: 1.35; }
+    #pickPanel { padding: 6px 7px !important; margin-top: 5px !important; }
+    #pickStatus { font-size: 11.5px !important; line-height: 1.38 !important; }
+    #armLog { font-size: 10px; line-height: 1.38; }
+  }
+  #standbyBar { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 999;
+    background: #f59e0b; color: #111827; font-weight: 600; font-size: 13px; padding: 9px 18px;
+    border-radius: 8px; box-shadow: 0 4px 18px rgba(0,0,0,.45); cursor: pointer; max-width: 90vw; text-align: center; }
+
+  /* v1266-pickui: point-and-click only, clear feedback */
+  .tag.warn { background: rgba(59,130,246,.24); color: #93c5fd; border: 1px solid rgba(59,130,246,.6); }
+  #hoverOverlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 6; }
+  #pickToast { position: absolute; top: 48px; left: 50%; transform: translateX(-50%) translateY(-8px); z-index: 20;
+    max-width: 86%; padding: 9px 18px; border-radius: 10px; font-size: 14px; font-weight: 700; line-height: 1.42;
+    pointer-events: none; opacity: 0; transition: opacity .18s ease, transform .18s ease; text-align: center;
+    background: rgba(10, 18, 28, .94); border: 1.5px solid #22d3ee; color: #cffafe; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+  #pickToast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #pickToast.ok { border-color: #22c55e; color: #dcfce7; background: rgba(6, 46, 24, .94); }
+  #pickToast.err { border-color: #ef4444; color: #fee2e2; background: rgba(69, 10, 16, .95); }
+  #pickToast.warn { border-color: #f59e0b; color: #fef3c7; background: rgba(66, 39, 4, .94); }
+  #pickSteps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 7px; }
+  .pstep { text-align: center; font-size: 11px; font-weight: 700; padding: 5px 1px; border-radius: 6px;
+    background: #131d2b; color: #7c8ea6; border: 1px solid #24344a; transition: .15s; }
+  .pstep.cur { background: rgba(34, 211, 238, .2); color: #67e8f9; border-color: #22d3ee; box-shadow: 0 0 10px rgba(34,211,238,.28); }
+  .pstep.done { background: rgba(34, 197, 94, .18); color: #86efac; border-color: rgba(34,197,94,.55); }
+  .pstep.err { background: rgba(239, 68, 68, .2); color: #fca5a5; border-color: #ef4444; }
+  #pickStatus { font-size: 12.5px !important; line-height: 1.45 !important; min-height: 36px !important; }
+  .box-item.sel { border-color: #22d3ee !important; background: rgba(34,211,238,.14) !important; }
+</style>
+</head>
+<body class="side-hidden" data-mode="pick">
+<div id="bar">
+  <div class="brand"><b>Spark-I 遥操作台</b><small>ROS2 Humble · Mobile Pick</small></div>
+  <div class="seg"><span class="lbl">链路</span>
+    <button id="btnWired">网线 10.11</button>
+    <button id="btnHotspot">热点 43.10</button>
+  </div>
+  <div class="grp">
+    <button id="btnFit" title="切换完整显示 / 铺满裁剪">适配：完整</button>
+    <button id="btnTeleop">控车：连接</button>
+    <button id="btnArmDock">收起面板</button>
+  </div>
+  <div id="status">
+    <span class="st"><span class="dot" id="dotColor"></span><span id="stColor">彩色</span></span>
+    <span class="st"><span class="dot" id="dotRadar"></span><span id="stRadar">雷达印证</span></span>
+    <span class="st"><span class="dot" id="dotTeleop"></span><span id="stTeleop">控车</span></span>
+    <span class="st"><span class="dot" id="dotArm"></span><span id="stArm">机械臂</span></span>
+    <span id="ipLabel"></span>
+  </div>
+  <button id="btnEstop" title="快捷键：空格（锁存急停）">急停</button>
+</div>
+<div id="estopBar">急停已触发 · 底盘停止 · 机械臂锁定 · 气泵关闭 —— 按空格或点右上角「解除急停」恢复</div>
+
+<div id="main">
+  <div id="stage">
+    <div class="pane" id="pColor">
+      <div class="title"><b>彩色原画</b><span class="topic">/camera/color/image_raw</span><span class="sub" id="subMainCam">主俯拍 · 高清 640×480</span><button id="btnSideRestore" class="mini-btn" title="接入或展开下相机平视特写">侧相机：检测中…</button></div>
+      <div class="view">
+        <img id="imgColor" alt="camera color">
+        <canvas id="cvColor" width="640" height="480"></canvas>
+        <svg id="reachOverlay" viewBox="0 0 640 480" preserveAspectRatio="xMidYMid meet"></svg>
+        <svg id="detOverlay" viewBox="0 0 640 480" preserveAspectRatio="xMidYMid meet"></svg>
+        <svg id="pickOverlay" viewBox="0 0 640 480" preserveAspectRatio="xMidYMid meet"></svg>
+        <svg id="hoverOverlay" viewBox="0 0 640 480" preserveAspectRatio="xMidYMid meet"></svg>
+        <div class="hud hud-tl">
+          <span class="tag on" id="hudTag">① 请点击绿框抓取</span>
+        </div>
+        <div class="hud hud-bl" id="hudBottom">点绿框：自动对准中心抓取 · 吸起后点空地放置 · 红框=超范围不动臂 · 右键=气泵开关</div>
+        <div id="pickToast"></div>
+      </div>
+    </div>
+    <div class="pane" id="pSide">
+      <div class="title"><span class="dot off" id="dotSide"></span><b>吸盘平视特写</b><span class="sub" id="stSide">深度相机</span><button id="btnSideHide" class="mini-btn" title="收起侧相机画面">收起</button></div>
+      <div class="view">
+        <img id="imgSide" alt="side depth camera">
+        <div class="hud hud-bl">近处平视：实时看吸盘高度与吸附状态</div>
+      </div>
+    </div>
+    <div class="pane" id="pVisionPanel" style="flex:0 0 310px; min-width:265px; max-width:335px; background:#0b1119; padding:9px; overflow-y:auto;">
+      <div class="info-blk">
+        <div class="info-title"><span>画面与自检状态</span><span class="dot on" id="dotHd"></span></div>
+        <div class="kv-row"><span>彩色画面</span><b id="stHdLine">高清流连接中…</b></div>
+        <div class="kv-row"><span>深度数据</span><b id="stDepthAge">检测中…</b></div>
+        <div class="kv-row"><span>物块识别</span><b id="stYoloLive">实时识别连接中…</b></div>
+      </div>
+    <!-- 1. Teleop card -->
+      <section class="card force-open" id="tpCard" style="margin-bottom:8px; padding:9px 10px;">
+      <div class="chead" title="点击展开/收起底盘安全面板"><b>底盘安全移动（雷达避障保护）</b><div class="right"><span class="pill" id="tpBadge">默认锁定</span></div></div>
+      <div class="tp-grid">
+        <div class="dpad">
+          <span class="empty"></span>
+          <button type="button" data-pkey="w">▲<span class="k">W</span></button>
+          <span class="empty"></span>
+          <button type="button" data-pkey="a">◀<span class="k">A</span></button>
+          <button type="button" class="tstop" id="btnPadStop">停</button>
+          <button type="button" data-pkey="d">▶<span class="k">D</span></button>
+          <span class="empty"></span>
+          <button type="button" data-pkey="s">▼<span class="k">S</span></button>
+          <span class="empty"></span>
+        </div>
+        <div class="tp-info" style="flex:1; font-size:11px;">
+          <div style="display:flex; gap:5px; margin-bottom:5px;">
+            <button id="btnCsUnlock" class="active" style="flex:1; padding:6px 4px; font-size:12px; font-weight:700;">解锁底盘</button>
+            <button id="btnCsLock" class="warn-off" style="flex:1; padding:6px 4px; font-size:12px; font-weight:700;">锁定刹停</button>
+          </div>
+          <div>按键速度 <b class="mono" style="color:#4ade80">0.30 m/s</b> · 转向 <b class="mono" style="color:#4ade80">1.00 rad/s</b>（厂家驱动满速 0.30m/s · 转向角度不限）</div>
+          <div style="color:#94a3b8; font-size:10px; line-height:1.4; margin-top:2px;">左右旋转不限角度 · 雷达避障保留 · 按住走松开停<br>先点「解锁底盘」再用键盘或方向盘</div>
+        </div>
+      </div>
+      <div style="margin-top:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; color:#cbd5e1; margin-bottom:3px;">
+          <span>转向角度（不限位）</span><b id="csYawTxt" class="mono" style="color:#4ade80">自由旋转（角度不限）</b>
+          <span id="csYawPtr" style="display:none;"></span>
+        </div>
+      </div>
+      <div style="margin-top:6px; background:#0b121c; border:1px solid #1e293b; border-radius:8px; overflow:hidden;">
+        <canvas id="csMap" width="320" height="210" style="width:100%; display:block;"></canvas>
+      </div>
+      <div id="csBlockNote" style="display:none; margin-top:5px; padding:5px 7px; border-radius:6px; background:rgba(245,158,11,.16); border:1.5px solid #f59e0b; color:#fcd34d; font-size:12px; font-weight:700; line-height:1.38;"></div>
+      <div id="csStatusLine" style="font-size:11px; line-height:1.45; color:#cbd5e1; margin-top:5px;">安全桥连接中…</div>
+      <details style="margin-top:5px; font-size:11px; color:#94a3b8;">
+        <summary style="cursor:pointer; color:#93c5fd;">场地黑胶带边界微调（cm）与重设中立位</summary>
+        <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:4px; margin-top:5px;">
+          <label>前(cm)<input id="csFxF" type="number" value="40" style="width:100%; padding:3px; font-size:11px;"></label>
+          <label>后(cm)<input id="csFxB" type="number" value="20" style="width:100%; padding:3px; font-size:11px;"></label>
+          <label>左(cm)<input id="csFxL" type="number" value="25" style="width:100%; padding:3px; font-size:11px;"></label>
+          <label>右(cm)<input id="csFxR" type="number" value="25" style="width:100%; padding:3px; font-size:11px;"></label>
+        </div>
+        <div style="display:flex; gap:5px; margin-top:5px;">
+          <button id="btnCsFence" style="flex:1; padding:4px 2px; font-size:11px;">应用黑框围栏</button>
+          <button id="btnCsNeutral" style="flex:1; padding:4px 2px; font-size:11px;" title="仅车停稳锁定时可点：确认当前车头是网线最顺中立方向">设当前为中立 0°</button>
+        </div>
+        <div style="font-size:10px; color:#64748b; margin-top:3px; line-height:1.4;">输入含义：以「设中立」时的车位和车头为原点，车中心允许活动的矩形边界（cm）。黑胶带框四边离车多少 cm 就填多少。</div>
+      </details>
+    </section>
+
+      <div class="info-blk">
+        <div class="info-title"><span>可抓范围（离臂底座距离）</span></div>
+        <div class="range-grid">
+          <div class="range-cell"><div class="num">13.6 cm</div><div class="lab">最近可抓距离</div></div>
+          <div class="range-cell"><div class="num">34.5 cm</div><div class="lab">最远可抓距离</div></div>
+        </div>
+        <div style="font-size:10px; color:#94a3b8; line-height:1.5; margin-bottom:6px;">最稳舒适区 24~30 cm · 越靠外圈极限下压越慢</div>
+        <div style="display:flex; gap:12px; font-size:11px; align-items:center;">
+          <span><span style="display:inline-block;width:10px;height:10px;background:rgba(34,197,94,.55);border:1px solid #22c55e;border-radius:2px;margin-right:4px;vertical-align:middle"></span>绿框 = 能抓（点框直接抓）</span>
+          <span><span style="display:inline-block;width:10px;height:10px;background:rgba(239,68,68,.45);border:1px solid #ef4444;border-radius:2px;margin-right:4px;vertical-align:middle"></span>红框 = 超范围（够不到）</span>
+        </div>
+      </div>
+      <div class="info-blk" style="margin-bottom:8px; max-height:180px; overflow-y:auto;">
+        <div class="info-title"><span>实时物块（点可抓项直接抓）</span><span style="font-size:10px; color:#64748b; font-weight:400;">深度实时定位</span></div>
+        <div id="liveBoxList" style="font-size:11px; color:#64748b;">正在扫描物块…</div>
+      </div>
+      <div class="info-blk" style="margin-bottom:0;">
+        <div class="info-title" style="margin-bottom:3px;">最近一次抓放结果</div>
+        <div id="lastTaskSummary" style="font-size:11px; color:#cbd5e1; line-height:1.5;">暂无记录 · 切到「点选抓放」点击物块开始</div>
+      </div>
+      <div style="display:none">
+        <img id="imgRadar" alt="radar offline hidden"><span id="radarMinTxt">—</span><span id="radarNearTxt">—</span>
+        <div id="radarLiveInfo"></div><span id="stRadar">雷达 未开启</span><span id="dotRadar" class="dot off"></span>
+      </div>
+    </div>
+  </div>
+
+  <aside id="armDock" class="open">
+    <!-- 2. Arm card -->
+    <section class="card armed" id="armCard">
+      <div class="chead"><b>机械臂 uArm</b>
+        <div class="right">
+          <span class="pill armed" id="armPill">已解锁</span>
+        </div>
+      </div>
+      <div class="btn-row" style="margin-top:0">
+        <button id="btnArmConn">连接</button>
+        <button id="btnArmOff" class="danger">停止 / 锁定</button>
+        <button id="btnArmClose" title="收起右侧控制面板">收起</button>
+      </div>
+
+      <div class="pose-grid" id="armCoord" style="margin-top:8px">
+        <div class="pose-cell"><label>X (前后)</label><b id="coordX">—</b><small>mm</small></div>
+        <div class="pose-cell"><label>Y (左右)</label><b id="coordY">—</b><small>mm</small></div>
+        <div class="pose-cell"><label>Z (高度锁定)</label><b id="coordZ">—</b><small>mm</small></div>
+      </div>
+      <div class="joint-line" id="armJoint">
+        <span>底座 <b id="jB">—</b>°</span><span>伸缩 <b id="jL">—</b>mm</span><span>高度 <b id="jR">—</b></span>
+      </div>
+
+      <div class="gauge-box">
+        <svg id="rGauge" viewBox="0 0 260 150">
+          <path d="M 225 122 A 95 95 0 0 0 35 122" fill="none" stroke="#2a3749" stroke-width="8" stroke-linecap="round"/>
+          <g stroke="#46586e" stroke-width="1.5">
+            <line x1="225" y1="122" x2="232" y2="122"/>
+            <line x1="177" y1="40" x2="180" y2="35"/>
+            <line x1="130" y1="27" x2="130" y2="20"/>
+            <line x1="83" y1="40" x2="80" y2="35"/>
+            <line x1="35" y1="122" x2="28" y2="122"/>
+          </g>
+          <g fill="#8b9bb0" font-size="10" font-family="Segoe UI, Microsoft YaHei" text-anchor="middle">
+            <text x="228" y="138">右 0°</text>
+            <text x="130" y="15">正前 90°</text>
+            <text x="32" y="138">左 180°</text>
+          </g>
+          <circle cx="130" cy="122" r="4" fill="#46586e"/>
+          <g id="needleTgt" transform="rotate(-90 130 122)">
+            <line x1="130" y1="122" x2="198" y2="122" stroke="#e3b341" stroke-width="2.5" stroke-dasharray="4 3"/>
+          </g>
+          <g id="needleCur" transform="rotate(-90 130 122)">
+            <line x1="130" y1="122" x2="214" y2="122" stroke="#3fb950" stroke-width="3.5" stroke-linecap="round"/>
+          </g>
+        </svg>
+        <div class="gauge-legend">
+          <span><i class="gl-cur"></i>当前 <b id="curR">—</b>°</span>
+          <span><i class="gl-tgt"></i>目标 <b id="tgtR">—</b>°</span>
+          <span>伸缩 <b id="curS">—</b></span>
+        </div>
+      </div>
+
+      <div class="spd-row" id="spdSeg">
+        <span class="ax">底座转速</span>
+        <button data-spd="18">慢</button>
+        <button data-spd="26" class="active">中</button>
+        <button data-spd="34">快</button>
+      </div>
+
+      <div class="leds" id="armState">
+        <span class="led" id="ledLock"><i></i><span>上锁</span></span>
+        <span class="led" id="ledPower"><i></i><span>电源</span></span>
+        <span class="led" id="ledPump"><i></i><span>气泵</span></span>
+        <span class="led" id="ledLimit"><i></i><span>限位</span></span>
+      </div>
+
+      <div class="btn-row">
+        <button id="btnPump">气泵：关</button>
+      </div>
+      <div id="pickPanel" style="margin-top:8px; background:#0f1722; border:1px solid #26364a; border-radius:7px; padding:8px 8px;">
+        <div id="pickSteps">
+          <div class="pstep cur" id="ps0">① 定位</div>
+          <div class="pstep" id="ps1">② 吸附</div>
+          <div class="pstep" id="ps2">③ 自检</div>
+          <div class="pstep" id="ps3">④ 放置</div>
+        </div>
+        <div id="pickStatus" style="font-size:12.5px; line-height:1.45; color:#e2e8f0; min-height:36px;">① 点击画面中绿框物块，自动对准中心抓取（红框超范围不动臂）</div>
+        <div style="display:flex; gap:5px; margin-top:6px;">
+          <button id="btnPickReset" style="flex:1; padding:4px 2px; font-size:11px;">重置 / 重选</button>
+          <button id="btnPickAbort" class="warn-off" style="flex:1; padding:4px 2px; font-size:11px;">中止动作</button>
+        </div>
+        <div style="display:flex; gap:4px; margin-top:6px; align-items:center;">
+          <button id="btnYoloToggle" class="active" style="padding:4px 3px; font-size:11px; flex:1;">识别框：开</button>
+          <button id="btnYoloConf" style="padding:4px 3px; font-size:11px; flex:1;" title="点击切换置信度门槛">阈值 0.25</button>
+        </div>
+        <div id="yoloStat" style="font-size:10px; color:#94a3b8; margin-top:4px; line-height:1.4;">识别连接中…</div>
+      </div>
+      <div class="hint" id="armMode">点选抓放 · 点绿框直接抓 · 点红框不动作</div>
+    </section>
+
+    <!-- 3. Log card -->
+    <section class="card log-card">
+      <div class="chead" style="margin-bottom:6px"><b style="font-size:12px">运行日志</b>
+        <div class="right"><button id="btnClearLog" style="padding:2px 7px;font-size:10px">清空</button></div>
+      </div>
+      <div id="armLog">等待机械臂连接…</div>
+    </section>
+  </aside>
+</div>
+
+<div id="foot">
+  <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>控车</span>
+  <span><kbd>Space</kbd>急停/解除</span>
+  <span><kbd>Q</kbd>全部停用</span>
+  <span><kbd>Alt</kbd>+<kbd>N</kbd>/<kbd>H</kbd> 网线/热点</span>
+  <span>画面左键点绿框抓取 · 吸起后点空地放置</span>
+  <span class="right">失焦自动软锁定（串口保活）· 底盘满速 0.30 m/s</span>
+</div>
+<div id="standbyBar" style="display:none">本标签页当前为【待机】（不能控车/动臂；画面与识别框继续实时显示）——点击此条可重新接管为主控</div>
+
+<script>
+let ip = localStorage.getItem("spark_ip") || ((location.hostname && location.protocol !== "file:") ? location.hostname : "192.168.10.11");
+let isLeader = true, wasStandby = false, myClaimTs = Date.now();
+let controlMode = "pick", clickStage = 0, taskActiveUI = false, chassisHoldUI = false, taskHolding = false, lastTaskState = "idle";
+let pickStatusHoldUntil = 0, lastLocalNoticeUntil = 0, toastTimer = null, errTimer = null, clearMarksTimer = null;
+let markErr = null, hoverPlacePt = null, selectedPickU = null, selectedPickV = null, lastClickPx = null, lastTaskPhase = null, lastPickSentAt = 0;
+let depthHealthy = false, lastDepthFreshPerf = performance.now(), depthFrameAgeNow = null, taskHoldQuad = null;
+let markPick = null, markPlace = null;
+const TAB_ID = Math.random().toString(36).slice(2, 10);
+let cover = false;
+const IMG_C = document.getElementById("imgColor");
+const IMG_R = document.getElementById("imgRadar");
+
+const STREAMS = {
+  color: [IMG_C, "/camera/color/image_raw", "width=640&height=480&quality=75&qos_profile=sensor_data", "dotColor", "stColor", "彩色"],
+  side: [document.getElementById("imgSide"), "/camera/cam_arm/color/image_raw", "width=640&height=480&quality=75&qos_profile=sensor_data", "dotSide", "stSide", "平视"],
+  radar: [IMG_R, "/fusion/scan_image", "width=400&height=400&quality=70", "dotRadar", "stRadar", "雷达"]
+};
+function setState(dotId, stId, name, cls) {
+  const dot = document.getElementById(dotId), st = document.getElementById(stId);
+  const label = name + (cls === "on" ? " 在线" : cls === "off" ? " 断开" : " 连接中");
+  if (dot.dataset.state !== cls) { dot.dataset.state = cls; dot.className = "dot " + cls; }
+  if (st.textContent !== label) st.textContent = label;
+}
+let sideUserPref = false;   // Default hidden when side camera unplugged; click "侧相机" button to probe & open
+let sideStreamLive = false;
+let sideWatchTimer = null;
+function applySideVisibility(show, reason) {
+  document.body.classList.toggle("side-hidden", !show);
+  const b = document.getElementById("btnSideRestore");
+  const b2 = document.getElementById("btnSideHide");
+  if (b) {
+    if (show) b.textContent = "侧相机：已接入";
+    else b.textContent = (reason === "offline" ? "侧相机离线 · 点击重试" : "侧相机未接入 · 点击检测");
+    b.style.display = show ? "none" : "";
+  }
+}
+function connectSideStream() {
+  const [el, topic, params, dotId, stId, name] = STREAMS.side;
+  if (sideWatchTimer) { clearTimeout(sideWatchTimer); sideWatchTimer = null; }
+  if (!isLeader || document.hidden || sideUserPref === false) {
+    el.onload = el.onerror = null;
+    try { el.removeAttribute("src"); } catch (e) {}
+    sideStreamLive = false;
+    applySideVisibility(false, sideUserPref === false ? "hidden" : "offline");
+    return;
+  }
+  el.onload = el.onerror = null;
+  sideStreamLive = false;
+  setState(dotId, stId, name, "");
+  el.onload = () => {
+    sideStreamLive = true;
+    if (sideWatchTimer) { clearTimeout(sideWatchTimer); sideWatchTimer = null; }
+    setState(dotId, stId, name, "on");
+    applySideVisibility(sideUserPref !== false);
+  };
+  el.onerror = () => {
+    sideStreamLive = false;
+    setState(dotId, stId, name, "off");
+  };
+  el.src = "http://" + ip + ":8080/stream?topic=" + topic + "&type=mjpeg&" + params + "&t=" + Date.now();
+  sideWatchTimer = setTimeout(() => {
+    sideWatchTimer = null;
+    if (!sideStreamLive) {
+      try { el.removeAttribute("src"); } catch (e) {}
+      setState(dotId, stId, name, "off");
+      applySideVisibility(false, "offline");
+    }
+  }, 4500);
+}
+
+function pauseStreams() {
+  if (sideWatchTimer) { clearTimeout(sideWatchTimer); sideWatchTimer = null; }
+  sideStreamLive = false;
+  applySideVisibility(false, "offline");
+  for (const k of Object.keys(STREAMS)) {
+    const [el, , , dotId, stId, name] = STREAMS[k];
+    el.onload = el.onerror = null;
+    try { el.removeAttribute("src"); } catch (e) {}
+    setState(dotId, stId, name, "off");
+  }
+}
+function refreshStreams() {
+  // View-only video is NEVER gated by isLeader or document.hidden (only motion commands require leader).
+  document.getElementById("ipLabel").textContent = ip + ":8080";
+  for (const k of Object.keys(STREAMS)) {
+    if (k === "side" || k === "radar" || k === "color") continue;   // color is owned solely by the HD/fallback mutex below
+    const [el, topic, params, dotId, stId, name] = STREAMS[k];
+    if (el.getAttribute("src")) continue;   // never reload an already-attached <img> stream
+    el.onload = el.onerror = null;
+    setState(dotId, stId, name, "");
+    el.onload = () => setState(dotId, stId, name, "on");
+    el.onerror = () => setState(dotId, stId, name, "off");
+    el.src = "http://" + ip + ":8080/stream?topic=" + topic + "&type=mjpeg&" + params + "&t=" + Date.now();
+  }
+  if (typeof sideUserPref !== "undefined" && sideUserPref !== false) connectSideStream();
+  if (typeof connectHdStream === "function") connectHdStream();
+  if (typeof updateFallbackColorStream === "function") updateFallbackColorStream();
+}
+
+// ---- Low-latency HD WebSocket canvas stream (port 9094, JPEG Q92) with <img> 8080 fallback ----
+let hdWs = null, hdLive = false, hdDecoding = false, hdFrames = 0, hdLastFpsTs = performance.now(), hdFps = 0, hdGen = 0;
+let hdLastDrawAt = 0, hdLastRxAt = 0, hdOpenAt = 0, hdConnectStartAt = 0, hdEverDrew = false;
+let hdRetryTimer = null, hdFallbackTimer = null, hdFallbackActive = false, hdSwitchOverlayUntil = 0;
+const hdFallbackUrl = () => "http://" + ip + ":8080/stream?topic=/camera/color/image_raw&type=mjpeg&width=640&height=480&quality=85&qos_profile=sensor_data";
+
+function ensureFallbackImgAttached() {
+  IMG_C.style.display = "block";
+  const wantBase = hdFallbackUrl();
+  const cur = IMG_C.getAttribute("src") || "";
+  const stripT = (s) => s.replace(/([?&])t=\d+&?/, "$1").replace(/[?&]$/, "");
+  if (!cur || stripT(cur) !== stripT(wantBase)) {
+    IMG_C.onload = null;
+    IMG_C.onerror = () => setState("dotColor", "stColor", "彩色", "off");
+    IMG_C.src = wantBase + "&t=" + Date.now();
+  }
+}
+
+function detachFallbackImg() {
+  IMG_C.onload = IMG_C.onerror = null;
+  if (IMG_C.getAttribute("src")) {
+    try { IMG_C.removeAttribute("src"); } catch (_) {}
+  }
+  IMG_C.style.display = "none";
+  setState("dotColor", "stColor", "彩色", "");
+}
+
+function updateFallbackColorStream() {
+  // Strict single-stream mutex: 8080 <img> is attached ONLY while HD canvas is not live.
+  if (!hdLive) {
+    if (!hdFallbackActive) {
+      hdFallbackActive = true;
+      // Keep last HD frame on top briefly (<=700ms) while 8080 <img> underneath warms up -> no black flash.
+      const cv = document.getElementById("cvColor");
+      if (cv && hdEverDrew) {
+        cv.style.display = "block";
+        hdSwitchOverlayUntil = performance.now() + 700;
+        if (hdFallbackTimer) clearTimeout(hdFallbackTimer);
+        hdFallbackTimer = setTimeout(() => {
+          hdFallbackTimer = null;
+          const cv2 = document.getElementById("cvColor");
+          if (cv2 && !hdLive) cv2.style.display = "none";
+          hdSwitchOverlayUntil = 0;
+          drawDets();
+        }, 700);
+      }
+    }
+    ensureFallbackImgAttached();
+  } else {
+    hdFallbackActive = false;
+    if (hdFallbackTimer) { clearTimeout(hdFallbackTimer); hdFallbackTimer = null; }
+    hdSwitchOverlayUntil = 0;
+    detachFallbackImg();
+  }
+}
+
+function scheduleHdReconnect() {
+  if (hdRetryTimer) return;
+  hdRetryTimer = setTimeout(() => {
+    hdRetryTimer = null;
+    if (!hdLive) connectHdStream();
+  }, 2500);
+}
+
+function dropHdConnection(reason) {
+  const w = hdWs;
+  hdWs = null;
+  hdGen++;   // invalidate all callbacks of dropped socket
+  hdDecoding = false;
+  hdLive = false;
+  if (w) {
+    try { w.onmessage = null; w.onclose = null; w.onerror = null; w.onopen = null; } catch (_) {}
+    try { if (w.readyState === WebSocket.OPEN || w.readyState === WebSocket.CONNECTING) w.close(); } catch (_) {}
+  }
+  updateFallbackColorStream();
+  scheduleHdReconnect();
+}
+
+function connectHdStream() {
+  if (hdWs && hdWs.readyState === WebSocket.OPEN && hdLive) return;
+  if (hdWs && hdWs.readyState === WebSocket.CONNECTING && (performance.now() - hdConnectStartAt) < 3000) return;
+  if (hdWs) dropHdConnection("replace stale socket");
+  const gen = ++hdGen;
+  let ws;
+  try {
+    ws = new WebSocket("ws://" + ip + ":9094");
+    ws.binaryType = "blob";
+  } catch (_) { scheduleHdReconnect(); return; }
+  hdWs = ws;
+  hdConnectStartAt = performance.now();
+  hdOpenAt = 0;
+  hdLastRxAt = 0;
+  ws.onopen = () => {
+    if (gen !== hdGen || hdWs !== ws) return;
+    hdOpenAt = performance.now();
+  };
+  ws.onmessage = (e) => {
+    if (gen !== hdGen || hdWs !== ws) return;
+    if (typeof e.data === "string") return;   // JSON info text is NOT an image frame
+    hdLastRxAt = performance.now();           // byte-level liveness even when decode skipped / tab hidden
+    if (hdDecoding || document.hidden) return;
+    hdDecoding = true;
+    createImageBitmap(e.data).then(bmp => {
+      try {
+        const cv = document.getElementById("cvColor");
+        if (cv && gen === hdGen && hdWs === ws) {
+          cv.getContext("2d").drawImage(bmp, 0, 0, 640, 480);
+          hdLastDrawAt = performance.now();
+          hdEverDrew = true;
+          if (!hdLive) {
+            hdLive = true;
+            updateFallbackColorStream();   // detaches 8080 <img> immediately once HD is live
+          }
+          cv.style.display = "block";
+          IMG_C.style.display = "none";
+          hdSwitchOverlayUntil = 0;
+          hdFrames++;
+        }
+      } catch (_) {} finally {
+        try { bmp.close(); } catch (_) {}
+        hdDecoding = false;
+      }
+    }).catch(() => { hdDecoding = false; });
+  };
+  ws.onclose = () => {
+    if (gen !== hdGen || hdWs !== ws) return;
+    dropHdConnection("remote close");
+  };
+  ws.onerror = () => { /* handled by onclose / byte watchdog */ };
+}
+
+// Byte-level watchdog + status (runs every 500ms on EVERY page regardless of leader/visibility)
+setInterval(() => {
+  const now = performance.now();
+  hdFps = hdFrames * 1000 / Math.max(100, now - hdLastFpsTs);
+  hdFrames = 0; hdLastFpsTs = now;
+  if (hdWs) {
+    if (hdWs.readyState === WebSocket.CONNECTING && (now - hdConnectStartAt) > 3000) {
+      dropHdConnection("connect timeout >3s");
+    } else if (hdWs.readyState === WebSocket.OPEN) {
+      const lastByte = hdLastRxAt || hdOpenAt || hdConnectStartAt;
+      if (lastByte > 0 && (now - lastByte) > 1500) {
+        dropHdConnection("no binary JPEG for >1.5s");
+      }
+    } else if (hdWs.readyState === WebSocket.CLOSING || hdWs.readyState === WebSocket.CLOSED) {
+      dropHdConnection("socket closing/closed");
+    }
+  } else if (!hdLive) {
+    if (!hdRetryTimer) scheduleHdReconnect();
+    updateFallbackColorStream();
+  }
+  const el = document.getElementById("stHdLine");
+  if (el) {
+    if (hdLive) el.textContent = "高清 Q92 · " + hdFps.toFixed(1) + " fps";
+    else if (hdSwitchOverlayUntil > now) el.textContent = "画面切换中（保留上一帧）";
+    else el.textContent = "备用流 · 640×480";
+  }
+  const dot = document.getElementById("dotHd");
+  if (dot) dot.className = hdLive ? "dot on" : "dot off";
+}, 500);
+setTimeout(connectHdStream, 200);
+document.getElementById("btnSideRestore").onclick = (e) => {
+  e.stopPropagation();
+  sideUserPref = true;
+  applySideVisibility(true);
+  if (isLeader && !document.hidden) connectSideStream();
+};
+document.getElementById("btnSideHide").onclick = (e) => {
+  e.stopPropagation();
+  sideUserPref = false;
+  connectSideStream();   // sets visibility hidden and detaches src
+};
+document.getElementById("tpCard").querySelector(".chead").onclick = () => {
+  const c = document.getElementById("tpCard");
+  c.classList.toggle("force-open");
+  const open = c.classList.contains("force-open");
+  document.getElementById("tpBadge").textContent = open ? "键盘 / 点按" : "点击展开";
+};
+
+// ---- WebSocket teleop ----
+const LIN = 0.30, ANG = 1.00;
+let ws = null, teleopEnabled = true, reconnectTimer = null, estop = false;
+const keys = new Set();
+const padBtns = [...document.querySelectorAll(".dpad [data-pkey]")];
+const dotT = document.getElementById("dotTeleop"), stT = document.getElementById("stTeleop");
+const btnTeleop = document.getElementById("btnTeleop"), btnEstop = document.getElementById("btnEstop");
+
+function setTeleopState(cls, label) {
+  dotT.className = "dot " + cls;
+  stT.textContent = label;
+}
+function sendCmd(s) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(s);
+}
+function softLockArm() {
+  // Idempotent soft lock: never spam TASK_ABORT / ARM_OFF when already locked and idle.
+  if (!armArmed && !taskActiveUI) { armArmed = false; armUi(); return; }
+  const wasArmed = armArmed;
+  armArmed = false;
+  if (armWs && armWs.readyState === WebSocket.OPEN) {
+    if (taskActiveUI) { try { armWs.send("TASK_ABORT"); } catch (e) {} }
+    if (!taskHolding) { try { armWs.send("PUMP_OFF"); } catch (e) {} }
+    if (wasArmed) { try { armWs.send("ARM_OFF"); } catch (e) {} }
+  }
+  armUi();
+}
+function softUnlockArm() {
+  if (!armEnabled || estop || document.hidden) return;
+  if (armWs && armWs.readyState === WebSocket.OPEN) {
+    if (!armArmed) {
+      targetR = armR; targetDirty = false;
+      armUnlockAt = Date.now();
+      try { armWs.send("ARM_ON"); } catch (e) {}
+    }
+    armUi();
+  } else {
+    connectArm();
+  }
+}
+function setEstop(v) {
+  estop = v;
+  btnEstop.classList.toggle("on", estop);
+  btnEstop.textContent = estop ? "解除急停" : "急停";
+  document.body.classList.toggle("estop", estop);
+  if (estop) { keys.clear(); padBtns.forEach(b => b.classList.remove("pressed")); }
+  if (v) {
+    sendCmd("ESTOP");   // chassis safety bridge latching ESTOP + brake immediately
+    softLockArm();
+  } else {
+    sendCmd(JSON.stringify({ cmd: "ESTOP_OFF" }));
+    armLogLine("已发送解除急停指令（底盘仍需重新点「解锁底盘」才能移动）");
+  }
+}
+let csState = null, csConnectTs = 0, lastLoggedChassisNote = "", lastChassisNoteLogMs = 0;
+function connectTeleop() {
+  disconnectTeleop(false);
+  if (!teleopEnabled || !isLeader || document.hidden) return;
+  setTeleopState("", "安全桥连接中");
+  try {
+    ws = new WebSocket("ws://" + ip + ":9095");
+  } catch (e) {
+    setTeleopState("off", "安全桥失败");
+    return;
+  }
+  ws.onopen = () => {
+    csConnectTs = Date.now();
+    setTeleopState("on", "安全桥在线");
+    btnTeleop.classList.add("active");
+    btnTeleop.textContent = "控车安全桥：已连";
+    // Never auto-CLAIM or auto-UNLOCK on page open: base stays LOCKED until user clicks 解锁底盘.
+    sendCmd(JSON.stringify({ cmd: "STATUS" }));
+  };
+  ws.onmessage = (e) => {
+    try {
+      const r = JSON.parse(e.data);
+      if (r.mode === "chassis_status") {
+        csState = r;
+        renderChassisPanel(r);
+      } else if (r.mode === "chassis_ack") {
+        const msg = r.msg || r.error || (r.ok ? "操作完成" : "操作未执行");
+        armLogLine("底盘：" + msg);
+        if (r.action === "estop" || r.action === "estop_off") {
+          // sync local estop latch UI with chassis bridge
+          if (r.action === "estop" && !estop) { estop = true; btnEstop.classList.add("on"); btnEstop.textContent = "解除急停"; document.body.classList.add("estop"); }
+          if (r.action === "estop_off" && estop) { estop = false; btnEstop.classList.remove("on"); btnEstop.textContent = "急停"; document.body.classList.remove("estop"); }
+        }
+      }
+    } catch (_) {}
+  };
+  ws.onclose = () => {
+    setTeleopState("off", "安全桥断开");
+    btnTeleop.classList.remove("active");
+    btnTeleop.textContent = teleopEnabled ? "控车：重连" : "控车：已停";
+    ws = null;
+    if (teleopEnabled && !document.hidden) reconnectTimer = setTimeout(connectTeleop, 1500);
+  };
+  ws.onerror = () => {};
+}
+function disconnectTeleop(disable) {
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  sendCmd("STOP");
+  if (ws) { try { ws.close(); } catch (e) {} ws = null; }
+  if (disable) {
+    teleopEnabled = false;
+    btnTeleop.textContent = "控车：已停";
+    btnTeleop.classList.remove("active");
+    setTeleopState("off", "控车已停");
+    keys.clear();
+    padBtns.forEach(b => b.classList.remove("pressed"));
+  }
+}
+let csLastHintTs = 0;
+function teleopTick() {
+  padBtns.forEach(b => b.classList.toggle("pressed", keys.has(b.dataset.pkey) && !estop));
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (chassisHoldUI) {
+    sendCmd("STOP");   // contact phase only: brake + keep session alive; keys NOT cleared so base resumes as soon as cup lifts clear
+    padBtns.forEach(b => b.classList.remove("pressed"));
+    return;
+  }
+  const hasTp = ["w","a","s","d"].some(k => keys.has(k));
+  const unlocked = !!(csState && csState.unlocked);
+  if (estop || !hasTp || !unlocked) {
+    sendCmd("STOP");   // serves both as stop command & 20Hz controller session keepalive
+    if (hasTp && !unlocked && (performance.now() - csLastHintTs > 3000)) {
+      csLastHintTs = performance.now();
+      armLogLine("底盘当前未解锁：请先点击上方「解锁底盘」（确认网线留够余量后再动）");
+    }
+    return;
+  }
+  const x = (keys.has("w") ? LIN : 0) - (keys.has("s") ? LIN : 0);
+  const z = (keys.has("a") ? ANG : 0) - (keys.has("d") ? ANG : 0);
+  sendCmd(x.toFixed(3) + " " + z.toFixed(3));
+}
+setInterval(teleopTick, 50);
+
+// ---- Chassis safety panel UI bindings & live map rendering ----
+function renderChassisPanel(st) {
+  const badge = document.getElementById("tpBadge");
+  const bUnl = document.getElementById("btnCsUnlock"), bLk = document.getElementById("btnCsLock");
+  const yawTxt = document.getElementById("csYawTxt"), yawPtr = document.getElementById("csYawPtr");
+  const stLine = document.getElementById("csStatusLine");
+  const unl = !!st.unlocked, dy = Number(st.dyaw_deg || 0);
+  if (badge) {
+    badge.textContent = st.estop ? "急停中" : (unl ? "已解锁" : "已锁定");
+    badge.style.color = st.estop ? "#f87171" : (unl ? "#4ade80" : "#cbd5e1");
+  }
+  if (bUnl) { bUnl.style.opacity = unl ? "0.55" : "1"; }
+  if (yawTxt) {
+    yawTxt.textContent = "自由旋转（角度不限）";
+    yawTxt.style.color = "#4ade80";
+  }
+  const bnEl = document.getElementById("csBlockNote");
+  const rawNote = st.note ? String(st.note) : "";
+  const isRealBlock = rawNote && rawNote.indexOf("松开摇杆") !== 0;
+  if (bnEl) {
+    if (isRealBlock) { bnEl.style.display = "block"; bnEl.textContent = "底盘拦截原因：" + rawNote; }
+    else { bnEl.style.display = "none"; }
+  }
+  if (isRealBlock && (rawNote !== lastLoggedChassisNote || (performance.now() - lastChassisNoteLogMs) > 4000)) {
+    lastLoggedChassisNote = rawNote;
+    lastChassisNoteLogMs = performance.now();
+    armLogLine("⚠ 底盘拦截原因：" + rawNote);
+  }
+  if (stLine) {
+    const note = st.note ? ("｜" + st.note) : "";
+    const minD = (st.min_lidar_dist_m != null) ? (st.min_lidar_dist_m + " m") : "—";
+    stLine.innerHTML = '<div style="color:' + (unl ? "#4ade80" : "#93c5fd") + '; font-weight:600;">' + (st.reason || "") + '</div>' +
+      '<div style="color:#94a3b8; font-size:10.5px;">距起点 ' + (Math.hypot(Number(st.pos_x||0), Number(st.pos_y||0))*100).toFixed(1) + ' cm · 最近雷达点 ' + minD +
+      ' · 臂车互锁：' + (st.arm_busy ? '<b style="color:#fbbf24">抓放中已锁车</b>' : '<span style="color:#4ade80">正常</span>') + '</div>' +
+      (note ? '<div style="color:#fbbf24; font-size:10.5px;">' + note.replace(/</g, "&lt;") + '</div>' : "");
+  }
+  drawChassisMap(st);
+}
+function drawChassisMap(st) {
+  const cv = document.getElementById("csMap");
+  if (!cv || !cv.getContext) return;
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = "#0b121c"; ctx.fillRect(0, 0, W, H);
+  // Map world neutral frame (x forward up on canvas, y left on canvas) to pixels: origin at center-bottom-ish
+  const originXpx = W * 0.5, originYpx = H * 0.60, scale = 190; // pixels per meter
+  const toPx = (xw, yw) => [originXpx - yw * scale, originYpx - xw * scale];
+  // grid every 0.2m
+  ctx.strokeStyle = "rgba(148,163,184,0.10)"; ctx.lineWidth = 1;
+  for (let m = -1.2; m <= 1.2; m += 0.2) {
+    const [x1, y1] = toPx(m, -1.2), [x2, y2] = toPx(m, 1.2);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    const [u1, v1] = toPx(-1.2, m), [u2, v2] = toPx(1.2, m);
+    ctx.beginPath(); ctx.moveTo(u1, v1); ctx.lineTo(u2, v2); ctx.stroke();
+  }
+  const [oxp, oyp] = toPx(0, 0);
+  // Fence polygon (cyan)
+  const poly = st.fence_poly || [];
+  if (poly.length >= 3) {
+    ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.2;
+    ctx.fillStyle = "rgba(56,189,248,0.08)";
+    ctx.beginPath();
+    poly.forEach((p, i) => {
+      const [px, py] = toPx(Number(p[0]), Number(p[1]));
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  // Origin crosshair
+  ctx.strokeStyle = "rgba(226,232,240,0.5)"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(oxp - 6, oyp); ctx.lineTo(oxp + 6, oyp); ctx.moveTo(oxp, oyp - 6); ctx.lineTo(oxp, oyp + 6); ctx.stroke();
+  // Vehicle body circle + heading arrow at (pos_x, pos_y) and heading dyaw_deg
+  const pxw = Number(st.pos_x || 0), pyw = Number(st.pos_y || 0), yaw = Number(st.dyaw_deg || 0) * Math.PI / 180;
+  const [vxp, vyp] = toPx(pxw, pyw);
+  const rr = 0.17 * scale;
+  ctx.fillStyle = st.unlocked ? "rgba(250,204,21,0.85)" : "rgba(148,163,184,0.85)";
+  ctx.strokeStyle = "#111827"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(vxp, vyp, rr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // Heading vector in world: (cos(yaw), sin(yaw)) -> map pixels (dx=-sin*scale, dy=-cos*scale)
+  const hx = vxp - Math.sin(yaw) * (rr + 10), hy = vyp - Math.cos(yaw) * (rr + 10);
+  ctx.strokeStyle = "#22d3ee"; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(vxp, vyp); ctx.lineTo(hx, hy); ctx.stroke();
+  ctx.fillStyle = "#94a3b8"; ctx.font = "10px sans-serif";
+  ctx.fillText("蓝框=电子围栏 · 转向角度不限 · 青线=车头", 7, H - 7);
+}
+
+document.getElementById("btnCsUnlock").onclick = () => {
+  if (!ws || ws.readyState !== WebSocket.OPEN) { connectTeleop(); armLogLine("安全桥未连接，正在重连…"); return; }
+  if (estop) {
+    // Clear latch first then unlock sequence after short delay
+    sendCmd(JSON.stringify({ cmd: "ESTOP_OFF" }));
+  }
+  keys.clear();
+  // If not controller yet -> TAKEOVER (guard brakes first on takeover), then UNLOCK after brief delay
+  sendCmd(JSON.stringify({ cmd: "TAKEOVER" }));
+  setTimeout(() => { sendCmd(JSON.stringify({ cmd: "UNLOCK" })); }, 180);
+  armLogLine("请求接管并解锁底盘（安全桥会先做全部传感器与臂车互锁检查）");
+};
+document.getElementById("btnCsLock").onclick = () => {
+  keys.clear(); padBtns.forEach(b => b.classList.remove("pressed"));
+  sendCmd(JSON.stringify({ cmd: "LOCK" }));
+  armLogLine("已发送底盘锁定刹停指令");
+};
+document.getElementById("btnCsFence").onclick = () => {
+  if (!ws || ws.readyState !== WebSocket.OPEN) { armLogLine("安全桥未连接，无法应用围栏"); return; }
+  const f = parseFloat(document.getElementById("csFxF").value) / 100;
+  const b = parseFloat(document.getElementById("csFxB").value) / 100;
+  const l = parseFloat(document.getElementById("csFxL").value) / 100;
+  const r = parseFloat(document.getElementById("csFxR").value) / 100;
+  if ([f,b,l,r].some(v => !isFinite(v)) || f <= 0.05 || b <= 0.05 || l <= 0.05 || r <= 0.05) {
+    armLogLine("围栏尺寸无效：前/后/左/右均需填大于 5 的正数（单位 cm）");
+    return;
+  }
+  const poly = [[-b, -r], [f, -r], [f, l], [-b, l]];
+  const rmax = Math.max(0.3, Math.min(1.5, Math.hypot(Math.max(f, b), Math.max(l, r)) + 0.1));
+  sendCmd(JSON.stringify({ cmd: "SET_FENCE", poly: poly, r_cable_max: rmax }));
+  armLogLine("已提交围栏尺寸：前" + Math.round(f*100) + "cm 后" + Math.round(b*100) + "cm 左" + Math.round(l*100) + "cm 右" + Math.round(r*100) + "cm（按你量的黑胶带框填写）");
+};
+document.getElementById("btnCsNeutral").onclick = () => {
+  if (!ws || ws.readyState !== WebSocket.OPEN) { armLogLine("安全桥未连接"); return; }
+  if (csState && csState.unlocked) { armLogLine("请先把底盘锁定停稳，再设网线中立位"); return; }
+  if (!window.confirm("确认当前车头朝向就是网线最顺、不拧着的中立方向吗？\n将把当前位置和车头设为「中立 0° + 围栏原点」。")) return;
+  sendCmd(JSON.stringify({ cmd: "SET_NEUTRAL" }));
+  armLogLine("已请求将当前停稳位置设为网线中立位与场地原点");
+};
+setInterval(() => { if (!ws || ws.readyState !== WebSocket.OPEN) drawChassisMap(csState || {}); }, 1500);
+
+// Mouse / touch D-pad (Foxglove: auto stop on release)
+padBtns.forEach(b => {
+  const k = b.dataset.pkey;
+  b.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    if (estop || !teleopEnabled) return;
+    try { b.setPointerCapture(e.pointerId); } catch (_) {}
+    keys.add(k);
+    teleopTick();
+  });
+  const release = () => { if (keys.delete(k)) sendCmd("STOP"); };
+  b.addEventListener("pointerup", release);
+  b.addEventListener("pointercancel", release);
+  b.addEventListener("lostpointercapture", release);
+});
+document.getElementById("btnPadStop").onclick = () => {
+  keys.clear(); padBtns.forEach(b => b.classList.remove("pressed")); sendCmd("STOP");
+};
+
+window.addEventListener("blur", () => {
+  // Chassis must stop on focus loss; arm task keeps running to safe completion (do NOT auto TASK_ABORT on blur).
+  keys.clear(); sendCmd("STOP");
+});
+window.addEventListener("focus", () => { /* Never auto-arm on window focus; stay safe & quiet */ });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    // Chassis safety stop stays mandatory; video streams and arm tasks are NOT paused/cleared on tab switch.
+    keys.clear(); sendCmd("STOP");
+  } else {
+    connectHdStream();   // reconnects immediately if watchdog dropped HD while hidden; otherwise instant next frame
+    if (isLeader) {
+      refreshStreams(); resumeYolo();
+      if (teleopEnabled && (!ws || ws.readyState !== WebSocket.OPEN)) connectTeleop();
+      if (!estop && armEnabled && !armWs) connectArm();
+    } else {
+      connectYolo();
+    }
+  }
+});
+document.addEventListener("keydown", e => {
+  const tag = e.target && e.target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable) return;
+  if (e.altKey) {
+    if (e.key.toLowerCase() === "h") setIP("192.168.43.10");
+    if (e.key.toLowerCase() === "n") setIP("192.168.10.11");
+    e.preventDefault();
+    return;
+  }
+  const k = e.key.toLowerCase();
+  if (["w","a","s","d"," "].includes(k)) e.preventDefault();
+  if (k === " ") {
+    if (!e.repeat) setEstop(!estop);
+    return;
+  }
+  if (k === "q") { keys.clear(); disconnectTeleop(true); disconnectArm(true); return; }
+  if (["w","a","s","d"].includes(k)) keys.add(k);
+});
+document.addEventListener("keyup", e => {
+  keys.delete(e.key.toLowerCase());
+});
+
+function syncIpUi() {
+  document.getElementById("btnHotspot").classList.toggle("active", ip === "192.168.43.10");
+  document.getElementById("btnWired").classList.toggle("active", ip === "192.168.10.11");
+}
+function setIP(newIP) {
+  ip = newIP;
+  try { localStorage.setItem("spark_ip", newIP); } catch (e) {}
+  syncIpUi();
+  if (typeof dropHdConnection === "function") { dropHdConnection("ip changed"); connectHdStream(); }
+  refreshStreams();
+  if (teleopEnabled) connectTeleop();
+  disconnectArm(false);
+  if (!estop) connectArm();
+  reconnectYolo();
+}
+function toggleFit() {
+  cover = !cover;
+  document.body.classList.toggle("cover", cover);
+  document.getElementById("btnFit").textContent = "适配：" + (cover ? "铺满" : "完整");
+}
+document.getElementById("btnHotspot").onclick = () => setIP("192.168.43.10");
+document.getElementById("btnWired").onclick = () => setIP("192.168.10.11");
+document.getElementById("btnFit").onclick = toggleFit;
+document.getElementById("btnTeleop").onclick = () => {
+  if (teleopEnabled) disconnectTeleop(true);
+  else { teleopEnabled = true; btnTeleop.textContent = "控车：连接"; connectTeleop(); }
+};
+document.getElementById("btnEstop").onclick = () => setEstop(!estop);
+
+// ---- Arm bridge (ws 9092) · real-time target following ----
+let armWs = null, armArmed = false, armBusy = false, armBusyTimer = null, armEnabled = true, armPumpOn = false, armUnlockAt = 0, armReconnectTimer = null, armGen = 0, armFail = 0, armS = 160, armR = null, targetR = null;
+let armSpeedDeg = 26, lockState = null, powerState = null, limitState = null;
+let armPlannedR = null;
+const ARM_VER = "v1273-noyawlimit-oss";
+const armBtns = [...document.querySelectorAll(".armv")];
+const dotA = document.getElementById("dotArm"), stA = document.getElementById("stArm");
+const btnArmConn = document.getElementById("btnArmConn");
+const btnArmOff = document.getElementById("btnArmOff");
+const armDock = document.getElementById("armDock"), armLog = document.getElementById("armLog");
+
+function zhError(e) {
+  if (e == null) return "未知原因";
+  const str = String(e);
+  if (/ARM_OFF|enable motion first|not enabled/i.test(str)) return "机械臂未解锁，移动指令已安全拒绝（请先切到「点选抓放」）";
+  if (/task busy|busy/i.test(str) && /任务|busy|active/i.test(str)) return "机械臂正忙（有任务正在执行）";
+  if (/outside high-altitude box/i.test(str)) return "目标超出高空安全移动范围";
+  if (/unreachable|不可达|超范围/i.test(str)) return str.indexOf("超") >= 0 ? str : "目标位置超出机械臂臂展";
+  if (/timeout/i.test(str)) return "动作执行超时";
+  if (/conn disabled/i.test(str)) return "连接已锁定（使能已断开）";
+  if (/stale/i.test(str)) return "深度图像过期，已拒绝使用旧数据";
+  return str;
+}
+function armLogLine(s) {
+  armLog.textContent += "[" + new Date().toLocaleTimeString("zh-CN", {hour12:false}) + "] " + s + "\n";
+  if (armLog.textContent.length > 4000) armLog.textContent = armLog.textContent.slice(-3000);
+  armLog.scrollTop = armLog.scrollHeight;
+}
+function setLed(id, state, text) {
+  // state: "off" | "on" | "ok" | "alarm"
+  const el = document.getElementById(id);
+  el.className = "led" + (state && state !== "off" ? " " + state : "");
+  el.querySelector("span").textContent = text;
+}
+function updateGauge() {
+  const cur = armR != null ? armR : 90, tgt = targetR != null ? targetR : cur;
+  document.getElementById("needleCur").setAttribute("transform", "rotate(" + (-cur).toFixed(2) + " 130 122)");
+  document.getElementById("needleTgt").setAttribute("transform", "rotate(" + (-tgt).toFixed(2) + " 130 122)");
+  document.getElementById("curR").textContent = armR != null ? armR.toFixed(1) : "—";
+  document.getElementById("tgtR").textContent = targetR != null ? targetR.toFixed(1) : "—";
+  document.getElementById("curS").textContent = armS != null ? armS.toFixed(0) + "mm" : "—";
+}
+function armUi() {
+  const on = !!(armWs && armWs.readyState === WebSocket.OPEN);
+  dotA.className = "dot " + (on ? "on" : "off");
+  stA.textContent = !on ? "机械臂 未连" : (armArmed ? "机械臂 跟随中" : "机械臂 已锁");
+  btnArmConn.textContent = on ? "断开" : "连接";
+  btnArmOff.disabled = !on || armBusy;
+  btnArmOff.textContent = armArmed ? "停止 / 锁定" : "恢复运动";
+  btnArmOff.classList.toggle("warn-off", armArmed);
+  armBtns.forEach(b => b.disabled = !on || !armArmed || armBusy || b.dataset.axis !== "R");
+  document.getElementById("armCard").classList.toggle("armed", armArmed);
+  const pill = document.getElementById("armPill");
+  pill.className = "pill" + (armArmed ? " armed" : "");
+  pill.textContent = !on ? "未连接" : (armArmed ? "已解锁 · 可动" : "已锁定");
+
+  const pb = document.getElementById("btnPump");
+  pb.classList.toggle("active", armPumpOn);
+  pb.disabled = !on || armBusy;
+  pb.textContent = "气泵：" + (armPumpOn ? "开" : "关");
+
+  document.getElementById("armMode").textContent = "点选抓放 · 点绿框直接抓 · 点红框不动作 · " + ARM_VER;
+  refreshHudTag();
+  updateGauge();
+}
+function armSend(msg, ms) {
+  if (!armWs || armWs.readyState !== WebSocket.OPEN) return;
+  armWs.send(msg);
+  if (ms) {
+    if (armBusyTimer) clearTimeout(armBusyTimer);
+    armBusy = true; armUi();
+    armBusyTimer = setTimeout(() => { armBusyTimer = null; armBusy = false; armUi(); }, ms);
+  }
+}
+function armShowTelemetry(r) {
+  if (r.task) onTaskTelemetry(r.task);
+  if (r.xyz) {
+    document.getElementById("coordX").textContent = r.xyz.X.toFixed(1);
+    document.getElementById("coordY").textContent = r.xyz.Y.toFixed(1);
+    document.getElementById("coordZ").textContent = r.xyz.Z.toFixed(1);
+    if (r.polar) { armS = Math.max(100, r.polar.S); armR = r.polar.R; }  // armR = REAL angle from P2220 only
+    if (targetR == null && armR != null) targetR = armR;
+  }
+  if (r.polar) {
+    document.getElementById("jB").textContent = r.polar.R.toFixed(1);
+    document.getElementById("jL").textContent = r.polar.S.toFixed(0);
+  }
+  if (r.xyz) {
+    document.getElementById("jR").textContent = r.xyz.Z.toFixed(1);
+  }
+  if (r.P2231 != null) {
+    armPumpOn = (r.P2231 === 1 || r.P2231 === 2);
+    setLed("ledPump", armPumpOn ? "on" : "off", "气泵" + (armPumpOn ? "开" : "关"));
+  }
+  if (r.M2203_N0 != null) {
+    lockState = r.M2203_N0;
+    setLed("ledLock", lockState ? "ok" : "off", lockState ? "上锁" : "未锁");
+  }
+  if (r.P2234 != null) {
+    powerState = r.P2234;
+    setLed("ledPower", powerState ? "ok" : "alarm", powerState ? "电源" : "断电");
+  }
+  if (r.P2233 != null) {
+    limitState = r.P2233;
+    setLed("ledLimit", limitState ? "alarm" : "off", limitState ? "限位!" : "限位");
+  }
+  updateGauge();
+}
+function armRender(r) {
+  if (r.mode === "telemetry") {
+    if (r.radar) {
+      const el = document.getElementById("radarMinTxt");
+      if (el) {
+        const t = (r.radar.fwd_min_m != null) ? (r.radar.fwd_min_m.toFixed(2) + " m（方位 " + (r.radar.fwd_ang_deg != null ? r.radar.fwd_ang_deg.toFixed(0) : "0") + "°）") : "扇区无回波";
+        if (el.textContent !== t) el.textContent = t;
+      }
+      const en = document.getElementById("radarNearTxt");
+      if (en && r.radar.near_pts != null) {
+        const nt = String(r.radar.near_pts);
+        if (en.textContent !== nt) en.textContent = nt;
+      }
+    }
+    armShowTelemetry(r);
+  } else if (r.mode === "depth_boxes") {
+    renderLiveBoxList(r);
+  } else if (r.mode === "arm_state") {
+    armArmed = !!r.enabled;
+    if (!armArmed) armPumpOn = false;
+    armLogLine(r.enabled ? "机械臂已解锁（可运动）" : "机械臂已锁定"); armUi();
+  } else if (r.mode === "pump") {
+    armPumpOn = (r.status === 1 || r.status === 2);
+    if (r.on === false) {
+      taskHolding = false;
+      if (!taskActiveUI) { clickStage = 0; markPick = null; markPlace = null; drawMarkers(); updatePickHint(); }
+    }
+    armLogLine(r.on ? "气泵已开启" : "气泵已关闭");
+    armUi();
+  } else if (r.mode === "target") {
+    if (r.planned_R != null) armPlannedR = r.planned_R;
+  } else if (r.mode === "speed") {
+    armLogLine("底座转速已设为 " + r.deg_s + "°/s");
+  } else if (r.mode === "ack") {
+    if (!r.ok) armLogLine("操作被拒绝：" + zhError(r.error));
+  } else if (r.mode === "task_ack") {
+    if (!r.ok) {
+      const msg = zhError(r.error || "抓放指令被拒绝");
+      armLogLine("操作未执行：" + msg);
+      if (taskHolding || clickStage === 2 || clickStage === 3) {
+        clickStage = 2;
+        markPlace = null;
+        setSteps(3, -1);
+        setPickStatusText("未执行：" + msg, true);
+        showToast("warn", "放置未执行：" + msg, 5000);
+      } else {
+        clickStage = 0;
+        markPick = null;
+        selectedPickU = selectedPickV = null;
+        const ep = lastClickPx || (markPick || { u: 320, v: 240 });
+        showErrMark(ep.u, ep.v, "未执行");
+        setSteps(0, 0, true);
+        setPickStatusText("抓取未执行：" + msg, true);
+        showToast("err", "抓取未执行：" + msg, 5200);
+      }
+      drawMarkers(); drawDets();
+    } else {
+      const actZh = { abort: "已中止当前动作（保持吸附防掉落）", reset: "已复位任务状态", pick: "抓取指令已受理", place: "放置指令已受理" }[r.action];
+      if (actZh) armLogLine(actZh);
+    }
+  } else if (r.mode === "ready") {
+    armLogLine("机械臂桥已就绪（串口共享）");
+  } else if (r.mode === "refused") {
+    armLogLine("操作被拒绝：" + zhError(r.error));
+  } else if (r.mode !== "single" && r.mode !== "pong" && r.mode !== "stats") {
+    if (r.msg && /[\u4e00-\u9fa5]/.test(String(r.msg))) armLogLine(String(r.msg));
+  }
+}
+function connectArm() {
+  if (armReconnectTimer) { clearTimeout(armReconnectTimer); armReconnectTimer = null; }
+  if (!armEnabled || !isLeader || document.hidden) return;
+  if (armWs && armWs.readyState !== WebSocket.CLOSED) return;
+  const gen = ++armGen;
+  armArmed = false; armUi();
+  armLogLine("连接 ws://" + ip + ":9092");
+  try { armWs = new WebSocket("ws://" + ip + ":9092"); } catch (e) { armWs = null; armUi(); return; }
+  armWs.onopen = () => {
+    if (gen !== armGen || !armWs) return;
+    armFail = 0; armArmed = false; targetR = null; armR = null; armLog.textContent = ""; armUi();
+    armLogLine("机械臂已连接 " + ARM_VER);
+    armUnlockAt = Date.now();
+    armWs.send("R_SPEED " + armSpeedDeg);
+  };
+  armWs.onmessage = e => { if (gen !== armGen) return; try { armRender(JSON.parse(e.data)); } catch (_) {} };
+  armWs.onclose = () => {
+    if (gen !== armGen) return;
+    armWs = null; armArmed = false; armBusy = false;
+    if (armBusyTimer) { clearTimeout(armBusyTimer); armBusyTimer = null; }
+    armUi();
+    armLogLine("机械臂断开 · 运动已锁定");
+    if (armEnabled && !document.hidden && !estop && !armReconnectTimer) {
+      armFail++;
+      const wait = Math.min(1500 * armFail, 6000);
+      armReconnectTimer = setTimeout(() => { armReconnectTimer = null; connectArm(); }, wait);
+    }
+  };
+  armWs.onerror = () => { if (gen === armGen) armLogLine("机械臂连接失败"); };
+}
+function disconnectArm(disable) {
+  armGen++;
+  if (armReconnectTimer) { clearTimeout(armReconnectTimer); armReconnectTimer = null; }
+  if (armWs) {
+    const old = armWs;
+    old.onopen = old.onmessage = old.onclose = old.onerror = null;
+    if (old.readyState === WebSocket.OPEN) {
+      if (!taskHolding) { try { old.send("PUMP_OFF"); } catch (e) {} }
+      try { old.send("ARM_OFF"); } catch (e) {}
+    }
+    try { old.close(); } catch (e) {}
+  }
+  armWs = null; armArmed = false; armBusy = false; armPumpOn = false; targetR = null; armR = null;
+  if (armBusyTimer) { clearTimeout(armBusyTimer); armBusyTimer = null; }
+  if (disable) { armEnabled = false; armLogLine("机械臂已停用"); }
+  armUi();
+}
+btnArmConn.onclick = () => {
+  if (armWs) disconnectArm(true);
+  else { armEnabled = true; connectArm(); }
+};
+btnArmOff.onclick = () => {
+  armUnlockAt = Date.now();
+  if (!armArmed) targetR = armR;
+  armSend(armArmed ? "ARM_OFF" : "ARM_ON");
+};
+function setPanelOpen(open) {
+  armDock.classList.toggle("open", open);
+  document.getElementById("btnArmDock").textContent = open ? "收起面板" : "控制面板";
+  document.getElementById("btnArmDock").classList.toggle("active", open);
+}
+document.getElementById("btnArmClose").onclick = () => setPanelOpen(false);
+document.getElementById("btnArmDock").onclick = () => setPanelOpen(!armDock.classList.contains("open"));
+setPanelOpen(true);
+
+
+document.getElementById("btnClearLog").onclick = () => { armLog.textContent = ""; };
+[...document.querySelectorAll("#spdSeg button")].forEach(b => {
+  b.onclick = () => {
+    armSpeedDeg = Number(b.dataset.spd);
+    [...document.querySelectorAll("#spdSeg button")].forEach(x => x.classList.toggle("active", x === b));
+    if (armWs && armWs.readyState === WebSocket.OPEN) armWs.send("R_SPEED " + armSpeedDeg);
+    armLogLine("底座转速档 -> " + b.textContent + " (" + armSpeedDeg + ")");
+  };
+});
+// Heartbeat keeps this connection's enable alive; silence >1.5s auto-locks on bridge.
+setInterval(() => {
+  if (armWs && armWs.readyState === WebSocket.OPEN) armWs.send("PING");
+}, 250);
+function toggleArmPump() {
+  if (!armWs || armWs.readyState !== WebSocket.OPEN || armBusy) {
+    armLogLine("机械臂未连接或正忙，气泵暂不可用");
+    return;
+  }
+  const doPump = () => {
+    if (estop) return;
+    armSend(armPumpOn ? "PUMP_OFF" : "PUMP_ON", 600);
+  };
+  if (!armArmed) {
+    armWs.send("ARM_ON");
+    setTimeout(doPump, 220);
+  } else {
+    doPump();
+  }
+}
+document.getElementById("btnPump").onclick = toggleArmPump;
+
+// ---- Point-and-click only: manual drag, arrow turn and mouse-drive switch removed in v1266 ----
+const colorView = document.querySelector("#pColor .view");
+colorView.addEventListener("contextmenu", e => {
+  e.preventDefault();
+  toggleArmPump();
+});
+
+// ---- Single-leader arbitration (localStorage storage events, reliable on file://) ----
+const CLAIM_KEY = "spark_teleop_claim_v1";
+function becomeLeader() {
+  isLeader = true;
+  if (wasStandby) {
+    wasStandby = false;
+    teleopEnabled = true; armEnabled = true;
+    btnTeleop.textContent = "控车：连接";
+  }
+  document.getElementById("standbyBar").style.display = "none";
+  document.title = "Spark-I 控制台 " + ARM_VER + " [主控]";
+  syncIpUi();
+  refreshStreams();
+  resumeYolo();
+  if (teleopEnabled) connectTeleop();
+  if (armEnabled && !estop) connectArm();
+}
+function yieldLeadership() {
+  if (!isLeader) return;
+  isLeader = false;
+  wasStandby = true;
+  // View-only video and depth boxes keep running on standby pages; never send PAUSE to shared YOLO service.
+  disconnectTeleop(true);
+  if (!taskActiveUI) {
+    disconnectArm(true);
+  } else {
+    // Keep armWs open during an active task: closing WS or sending ARM_OFF on bridge would abort the running pick/place.
+    armArmed = false; armUi();
+    armLogLine("其他页面请求接管主控：本页抓放任务继续执行至安全完成，底盘控制已交出");
+  }
+  document.getElementById("standbyBar").style.display = "block";
+  document.title = "Spark-I 控制台 " + ARM_VER + " [待机]";
+}
+function claimLeadership() {
+  myClaimTs = Date.now();
+  try { localStorage.setItem(CLAIM_KEY, JSON.stringify({id: TAB_ID, ts: myClaimTs})); } catch (e) {}
+  becomeLeader();
+}
+function initLeadership() {
+  window.addEventListener("storage", e => {
+    if (e.key !== CLAIM_KEY || !e.newValue) return;
+    let d = null;
+    try { d = JSON.parse(e.newValue); } catch (_) { return; }
+    if (!d || d.id === TAB_ID) return;
+    if (d.ts > myClaimTs || (d.ts === myClaimTs && String(d.id) > TAB_ID)) {
+      yieldLeadership();
+    }
+  });
+  document.getElementById("standbyBar").onclick = () => claimLeadership();
+  claimLeadership();
+}
+
+// ---- 7-class YOLO live detection overlay (ws 9093, SVG boxes over 640x480 viewBox) ----
+let yoloWs = null, yoloEnabled = true, yoloConnected = false, yoloPaused = false, yoloConf = 0.25, detsRecvAt = 0, lastResumeTryTs = 0;
+let latestDets = [], selectedDet = null, yoloClassesZh = {}, yoloReconnectTimer = null, yoloGen = 0, yoloLastFrameTs = 0, yoloStatTimer = null;
+const DET_COLORS = {
+  clock: "#38bdf8", cup: "#22d3ee", bear: "#f59e0b", water: "#60a5fa",
+  red: "#f87171", vegetables: "#4ade80", banana: "#facc15"
+};
+const DET_ZH_FALLBACK = { clock: "闹钟", cup: "水杯", bear: "小熊", water: "水瓶", red: "红色物", vegetables: "蔬菜", banana: "香蕉" };
+const detOverlay = document.getElementById("detOverlay");
+
+function yoloStatText(s) {
+  const el = document.getElementById("yoloStat");
+  if (el) el.textContent = s;
+}
+function detLabel(d) {
+  const zh = (yoloClassesZh && yoloClassesZh[d.name]) || DET_ZH_FALLBACK[d.name] || "物块";
+  return zh + " " + Math.round(d.conf * 100) + "%";
+}
+// Outer-edge boxes come from bridge DEPTH_BOXES metric top-face rectangles (one polygon per physical box),
+// never duplicated top+side YOLO pattern boxes. Chinese class name is matched from freshest real-time YOLO detections
+// whose center falls INSIDE this top-face polygon (side patterns fall outside and are ignored).
+let latestDepthBoxes = [], latestDrawnBoxes = [], depthBoxesRecvAt = 0;
+
+function pointInPolyPx(pts, x, y) {
+  if (!Array.isArray(pts) || pts.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+    if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-9) + xi)) inside = !inside;
+  }
+  return inside;
+}
+
+function expandPoly(pts, padPx) {
+  let cx = 0, cy = 0;
+  for (const p of pts) { cx += p[0]; cy += p[1]; }
+  cx /= pts.length; cy /= pts.length;
+  return pts.map(p => {
+    const dx = p[0] - cx, dy = p[1] - cy;
+    const L = Math.hypot(dx, dy) || 1.0;
+    return [p[0] + dx / L * padPx, p[1] + dy / L * padPx];
+  });
+}
+
+function distToPolyEdge(pts, x, y) {
+  let best = 1e9;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const x1 = pts[i][0], y1 = pts[i][1], x2 = pts[j][0], y2 = pts[j][1];
+    const dx = x2 - x1, dy = y2 - y1;
+    const L2 = dx * dx + dy * dy || 1e-9;
+    let t = ((x - x1) * dx + (y - y1) * dy) / L2;
+    t = Math.max(0, Math.min(1, t));
+    const px = x1 + t * dx, py = y1 + t * dy;
+    best = Math.min(best, Math.hypot(x - px, y - py));
+  }
+  return best;
+}
+
+function findDepthBoxAt(u, v) {
+  if (!Array.isArray(latestDepthBoxes) || (performance.now() - depthBoxesRecvAt) > 2000) return null;
+  let best = null, bestScore = 1e9;
+  for (const b of latestDepthBoxes) {
+    if (Number(b.S) >= 520) continue;
+    const quad = Array.isArray(b.quad_px) && b.quad_px.length >= 3 ? b.quad_px : [[b.qx1, b.qy1], [b.qx2, b.qy1], [b.qx2, b.qy2], [b.qx1, b.qy2]];
+    const ep = expandPoly(quad, 10);
+    if (pointInPolyPx(ep, u, v)) {
+      const d = Math.hypot(u - Number(b.u), v - Number(b.v));
+      if (d < bestScore) { best = b; bestScore = d; }
+    }
+  }
+  return best;
+}
+
+function matchYoloNameForBox(b) {
+  if (!yoloEnabled || yoloPaused || !Array.isArray(latestDets) || (performance.now() - detsRecvAt) > 1600) return null;
+  const quad = Array.isArray(b.quad_px) && b.quad_px.length >= 3 ? b.quad_px : null;
+  let best = null, bestConf = -1;
+  for (const d of latestDets) {
+    if (d.conf < yoloConf) continue;
+    let inside = false;
+    if (quad) {
+      inside = pointInPolyPx(expandPoly(quad, -3), d.cx, d.cy);
+    } else {
+      inside = (Math.abs(d.cx - b.u) < b.w * 0.45 && Math.abs(d.cy - b.v) < b.h * 0.45);
+    }
+    if (!inside) continue;
+    if (Number(d.conf) > bestConf) { best = d; bestConf = Number(d.conf); }
+  }
+  return best;
+}
+
+function drawDets() {
+  if (!detOverlay) return;
+  latestDrawnBoxes = [];
+  // Never draw boxes over a frozen video frame (HD canvas not updated within last 1.5s)
+  if (hdLive && (performance.now() - hdLastDrawAt) > 1500) { detOverlay.innerHTML = ""; return; }
+  if (!hdLive && hdSwitchOverlayUntil > performance.now()) { detOverlay.innerHTML = ""; return; }
+  if (!yoloEnabled) { detOverlay.innerHTML = ""; return; }
+  const freshBoxes = Array.isArray(latestDepthBoxes) &&
+    (performance.now() - depthBoxesRecvAt) < 1800 &&
+    !(latestDepthBoxes.length === 0 && (performance.now() - depthBoxesRecvAt) > 1800);
+  if (!freshBoxes) { detOverlay.innerHTML = ""; return; }
+
+  const list = latestDepthBoxes.filter(b => Number(b.S) < 520).slice(0, 8);
+
+  let s = "";
+  const placedTags = [];
+  for (const b of list) {
+    const can = !!b.reachable;
+    const quad = Array.isArray(b.quad_px) && b.quad_px.length >= 3
+      ? b.quad_px
+      : [[b.qx1, b.qy1], [b.qx2, b.qy1], [b.qx2, b.qy2], [b.qx1, b.qy2]];
+    const isSel = (selectedPickU != null && selectedPickV != null &&
+      Math.hypot(Number(b.u) - selectedPickU, Number(b.v) - selectedPickV) < 8);
+    const stroke = isSel ? "#22d3ee" : (can ? "#22c55e" : "#f87171");
+    const ptsStr = quad.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
+    const xs = quad.map(p => p[0]), ys = quad.map(p => p[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys);
+    const hitDet = matchYoloNameForBox(b);
+    let zh = "方盒";
+    if (hitDet) zh = (yoloClassesZh && yoloClassesZh[hitDet.name]) || DET_ZH_FALLBACK[hitDet.name] || "物块";
+    else if (!can && Number(b.S) > 330) zh = "物块";
+    const tag = isSel ? (zh + " · 抓取中") : (zh + (can ? " · 可抓" : " · 超范围"));
+    const safeTxt = tag.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    let ty = minY - 7;
+    if (ty < 22) ty = minY + 20;
+    const bw = tag.length * 13 + 14;
+    const bx = Math.max(2, Math.min(640 - bw - 2, minX));
+    for (let guard = 0; guard < 8; guard++) {
+      let hit = null;
+      for (const ptg of placedTags) {
+        if (bx < ptg.x + ptg.w + 4 && bx + bw + 4 > ptg.x && ty - 15 < ptg.ty + 10 && ty > ptg.ty - 25) { hit = ptg; break; }
+      }
+      if (!hit) break;
+      ty = hit.ty + 27;
+      if (ty > 455) ty = minY + 22 + guard * 26;
+    }
+    placedTags.push({ x: bx, w: bw, ty });
+    const by = ty - 15;
+    s += '<polygon points="' + ptsStr + '" fill="none" stroke="' + stroke + '" stroke-width="' + (isSel ? "3.8" : "2.8") + '" stroke-linejoin="round"/>';
+    s += '<rect x="' + bx.toFixed(1) + '" y="' + (by + 2).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="20" rx="4" fill="rgba(6,12,20,0.80)"/>';
+    s += '<text x="' + (bx + 6).toFixed(1) + '" y="' + (ty - 1).toFixed(1) + '" font-size="12" font-weight="700" fill="' + stroke + '">' + safeTxt + "</text>";
+    latestDrawnBoxes.push({ b, quad });
+  }
+  // During pick/place task, keep drawing all live boxes; if the active target box is occluded by the arm,
+  // draw a dashed cyan placeholder frame at its last known quad so user always sees which target is being handled.
+  if (taskActiveUI && taskHoldQuad && Array.isArray(taskHoldQuad.quad) && taskHoldQuad.quad.length >= 3) {
+    const hu = Number(taskHoldQuad.u), hv = Number(taskHoldQuad.v);
+    const covered = latestDrawnBoxes.some(item => Math.hypot(Number(item.b.u) - hu, Number(item.b.v) - hv) < 45);
+    if (!covered) {
+      const q = taskHoldQuad.quad;
+      const ps = q.map(p => Number(p[0]).toFixed(1) + "," + Number(p[1]).toFixed(1)).join(" ");
+      const tTxt = taskHolding ? "放置中" : "抓取目标";
+      const bwH = tTxt.length * 12 + 14;
+      const bxH = Math.max(2, Math.min(640 - bwH - 2, Math.min(...q.map(p => p[0]))));
+      const minYH = Math.min(...q.map(p => p[1]));
+      let tyH = minYH - 6;
+      if (tyH < 22) tyH = minYH + 22;
+      s += '<polygon points="' + ps + '" fill="none" stroke="#22d3ee" stroke-width="3" stroke-dasharray="9 6" stroke-linejoin="round"/>';
+      s += '<rect x="' + bxH.toFixed(1) + '" y="' + (tyH - 16).toFixed(1) + '" width="' + bwH + '" height="20" rx="4" fill="rgba(6,18,28,0.85)"/>';
+      s += '<text x="' + (bxH + 6).toFixed(1) + '" y="' + (tyH - 2).toFixed(1) + '" font-size="12" font-weight="700" fill="#67e8f9">' + tTxt + "</text>";
+    }
+  }
+  detOverlay.innerHTML = s;
+}
+
+function findDetAt(u, v) {
+  let best = null, bestArea = Infinity;
+  for (const d of latestDets) {
+    if (d.conf < yoloConf) continue;
+    if (u >= d.x1 - 4 && u <= d.x2 + 4 && v >= d.y1 - 4 && v <= d.y2 + 4) {
+      const area = Math.max(1, (d.x2 - d.x1) * (d.y2 - d.y1));
+      if (area < bestArea) { best = d; bestArea = area; }
+    }
+  }
+  return best;
+}
+function connectYolo() {
+  if (yoloReconnectTimer) { clearTimeout(yoloReconnectTimer); yoloReconnectTimer = null; }
+  if (document.hidden && !isLeader) return;
+  if (yoloWs && (yoloWs.readyState === WebSocket.OPEN || yoloWs.readyState === WebSocket.CONNECTING)) return;
+  const gen = ++yoloGen;
+  try {
+    yoloWs = new WebSocket("ws://" + ip + ":9093");
+  } catch (e) {
+    yoloStatText("识别地址错误");
+    return;
+  }
+  yoloWs.onopen = () => {
+    if (gen !== yoloGen) return;
+    yoloConnected = true;
+    try { yoloWs.send("CAM main"); if (isLeader || !yoloPaused) yoloWs.send("RESUME"); yoloWs.send("CONF " + yoloConf.toFixed(2)); } catch (e) {}
+    yoloStatText("实时识别中 · 框线按物块真实外边缘绘制");
+  };
+  yoloWs.onmessage = e => {
+    if (gen !== yoloGen) return;
+    try {
+      const d = JSON.parse(e.data);
+      if (d.mode === "ready") {
+        yoloClassesZh = d.classes_zh || {};
+        yoloConnected = true;
+      } else if (d.mode === "state") {
+        yoloPaused = !!d.paused;
+        yoloConf = Number(d.conf || yoloConf);
+        document.getElementById("btnYoloConf").textContent = "阈值 " + yoloConf.toFixed(2);
+        drawDets();
+      } else if (d.mode === "dets") {
+        yoloLastFrameTs = Date.now();
+        yoloPaused = !!d.paused;
+        if (yoloPaused) {
+          latestDets = [];
+        } else if (d.cam === "main") {
+          latestDets = Array.isArray(d.dets) ? d.dets : [];
+          detsRecvAt = performance.now();
+        }
+        const nLive = latestDets.filter(x => x.conf >= yoloConf).length;
+        yoloStatText(yoloPaused ? "识别暂停（自动恢复中）" : ("实时识别中 · 已框选 " + nLive + " 个物块 · " + (d.fps || 10).toFixed(1) + " Hz"));
+        const stY = document.getElementById("stYoloLive");
+        if (stY) stY.textContent = yoloPaused ? "恢复实时识别中" : ("实时框选 · 当前 " + nLive + " 个物块");
+        drawDets();
+      }
+    } catch (err) {}
+  };
+  yoloWs.onclose = () => {
+    if (gen !== yoloGen) return;
+    yoloConnected = false; yoloWs = null; latestDets = [];
+    drawDets();
+    yoloStatText("识别未连接 · 3s 重试");
+    if (isLeader && !document.hidden && !yoloReconnectTimer) {
+      yoloReconnectTimer = setTimeout(() => { yoloReconnectTimer = null; connectYolo(); }, 3000);
+    }
+  };
+  yoloWs.onerror = () => {};
+}
+function pauseYolo(disconnectToo) {
+  yoloPaused = true; latestDets = []; drawDets();
+  if (yoloWs && yoloWs.readyState === WebSocket.OPEN) {
+    try { if (!disconnectToo) yoloWs.send("PAUSE"); } catch (e) {}
+  }
+  if (disconnectToo) {
+    yoloGen++;
+    if (yoloReconnectTimer) { clearTimeout(yoloReconnectTimer); yoloReconnectTimer = null; }
+    if (yoloWs) { try { yoloWs.close(); } catch (e) {} }
+    yoloWs = null; yoloConnected = false;
+  }
+  yoloStatText(disconnectToo ? "待机暂停识别" : "识别已暂停");
+}
+function resumeYolo() {
+  if (!isLeader) { connectYolo(); return; }
+  if (document.hidden) return;
+  if (yoloEnabled && yoloWs && yoloWs.readyState === WebSocket.OPEN) {
+    try { yoloWs.send("RESUME"); yoloWs.send("CAM main"); } catch (e) {}
+    yoloPaused = false;
+  } else if (!yoloWs || yoloWs.readyState === WebSocket.CLOSED) {
+    connectYolo();
+  }
+}
+function reconnectYolo() {
+  pauseYolo(true);
+  if (!document.hidden) connectYolo();
+}
+setInterval(() => {
+  if (yoloPaused || (performance.now() - detsRecvAt) > 1700) {
+    if (latestDets.length) { latestDets = []; drawDets(); }
+  }
+  if (yoloEnabled && yoloConnected && yoloWs && yoloWs.readyState === WebSocket.OPEN && (performance.now() - detsRecvAt) > 2500) {
+    if (performance.now() - lastResumeTryTs > 3000) {
+      lastResumeTryTs = performance.now();
+      try { yoloWs.send("RESUME"); } catch (_) {}
+    }
+  }
+}, 1000);
+
+document.getElementById("btnYoloToggle").onclick = () => {
+  yoloEnabled = !yoloEnabled;
+  const b = document.getElementById("btnYoloToggle");
+  b.classList.toggle("active", yoloEnabled);
+  b.textContent = "识别框：" + (yoloEnabled ? "开" : "关");
+  if (!yoloEnabled) {
+    detOverlay.innerHTML = "";
+    if (yoloWs && yoloWs.readyState === WebSocket.OPEN) try { yoloWs.send("PAUSE"); } catch (e) {}
+    yoloPaused = true;
+    yoloStatText("识别框已关闭");
+  } else {
+    if (!yoloConnected) connectYolo();
+    else if (yoloWs && yoloWs.readyState === WebSocket.OPEN) try { yoloWs.send("RESUME"); } catch (e) {}
+    yoloPaused = false;
+  }
+};
+document.getElementById("btnYoloConf").onclick = () => {
+  const opts = [0.25, 0.40, 0.60];
+  yoloConf = opts[(opts.indexOf(Math.round(yoloConf * 100) / 100) + 1) % opts.length];
+  document.getElementById("btnYoloConf").textContent = "阈值 " + yoloConf.toFixed(2);
+  if (yoloWs && yoloWs.readyState === WebSocket.OPEN) try { yoloWs.send("CONF " + yoloConf.toFixed(2)); } catch (e) {}
+  drawDets();
+};
+
+// ---- Point-and-click Pick / Place mode (only mode) ----
+function drawReachOverlay() {
+  const el = document.getElementById("reachOverlay");
+  if (el) el.innerHTML = "";
+}
+const pickPanel = document.getElementById("pickPanel");
+const pickStatus = document.getElementById("pickStatus");
+const pickOverlay = document.getElementById("pickOverlay");
+const hoverOverlay = document.getElementById("hoverOverlay");
+
+function escHtml(s) {
+  return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function showToast(kind, text, ms) {
+  const el = document.getElementById("pickToast");
+  if (!el) return;
+  el.textContent = text;
+  el.className = "show" + (kind ? " " + kind : "");
+  if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+  const dur = ms || (kind === "err" ? 5000 : (kind === "warn" ? 4200 : 3200));
+  toastTimer = setTimeout(() => { el.classList.remove("show"); }, dur);
+}
+function hideToast() {
+  const el = document.getElementById("pickToast");
+  if (el) el.classList.remove("show");
+  if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+}
+function setPickStatusText(txt, isLocalNotice) {
+  if (!pickStatus) return;
+  if (!isLocalNotice && performance.now() < lastLocalNoticeUntil && !taskActiveUI) return;
+  if (isLocalNotice) lastLocalNoticeUntil = performance.now() + 2500;
+  else lastLocalNoticeUntil = 0;
+  pickStatus.textContent = txt;
+  pickStatus.style.color = "#e2e8f0";
+}
+function setSteps(activeIdx, doneUpTo, isErr) {
+  for (let i = 0; i < 4; i++) {
+    const el = document.getElementById("ps" + i);
+    if (!el) continue;
+    let cls = "pstep";
+    if (doneUpTo != null && i <= doneUpTo) cls += " done";
+    if (i === activeIdx) cls = isErr ? "pstep err" : "pstep cur";
+    el.className = cls;
+  }
+}
+function refreshHudTag() {
+  const ht = document.getElementById("hudTag");
+  if (!ht) return;
+  if (taskActiveUI && chassisHoldUI) {
+    ht.className = "tag warn";
+    ht.textContent = (lastTaskState === "placing") ? "放置接触作业中（车短暂刹停）" : "抓取接触作业中（车短暂刹停）";
+  } else if (taskActiveUI && !chassisHoldUI) {
+    ht.className = "tag on";
+    ht.textContent = "吸盘已抬离 · 车可正常行驶（臂退位中）";
+  } else if (clickStage === 2 || taskHolding) {
+    ht.className = "tag on";
+    ht.textContent = "② 请点击放置位置";
+  } else if (clickStage === 1) {
+    ht.className = "tag warn";
+    ht.textContent = "正在发起抓取…";
+  } else {
+    ht.className = "tag on";
+    ht.textContent = "① 请点击绿框抓取";
+  }
+}
+function drawMarkers() {
+  // Ultra-minimal reticles: no text plates, no badges, no ripples, no guide lines blocking the view
+  if (!pickOverlay) return;
+  let s = "";
+  if (markPick) {
+    const u = Number(markPick.u), v = Number(markPick.v);
+    s += '<circle cx="' + u + '" cy="' + v + '" r="7" fill="none" stroke="rgba(0,0,0,0.7)" stroke-width="4"/>' +
+      '<circle cx="' + u + '" cy="' + v + '" r="7" fill="none" stroke="#22d3ee" stroke-width="2"/>' +
+      '<circle cx="' + u + '" cy="' + v + '" r="1.5" fill="#22d3ee"/>';
+  }
+  if (markPlace) {
+    const u = Number(markPlace.u), v = Number(markPlace.v);
+    s += '<circle cx="' + u + '" cy="' + v + '" r="8" fill="none" stroke="rgba(0,0,0,0.7)" stroke-width="4"/>' +
+      '<circle cx="' + u + '" cy="' + v + '" r="8" fill="none" stroke="#4ade80" stroke-width="2"/>' +
+      '<line x1="' + (u-12) + '" y1="' + v + '" x2="' + (u+12) + '" y2="' + v + '" stroke="rgba(0,0,0,0.7)" stroke-width="3.5"/>' +
+      '<line x1="' + u + '" y1="' + (v-12) + '" x2="' + u + '" y2="' + (v+12) + '" stroke="rgba(0,0,0,0.7)" stroke-width="3.5"/>' +
+      '<line x1="' + (u-12) + '" y1="' + v + '" x2="' + (u+12) + '" y2="' + v + '" stroke="#4ade80" stroke-width="1.8"/>' +
+      '<line x1="' + u + '" y1="' + (v-12) + '" x2="' + u + '" y2="' + (v+12) + '" stroke="#4ade80" stroke-width="1.8"/>';
+  }
+  if (markErr) {
+    const u = Number(markErr.u), v = Number(markErr.v);
+    s += '<circle cx="' + u + '" cy="' + v + '" r="10" fill="none" stroke="#ef4444" stroke-width="2" stroke-dasharray="4 3"/>';
+  }
+  pickOverlay.innerHTML = s;
+}
+
+function drawHover() {
+  if (!hoverOverlay) return;
+  const show = hoverPlacePt && !taskActiveUI && (clickStage === 2 || taskHolding) && !estop;
+  if (!show) { hoverOverlay.innerHTML = ""; return; }
+  const u = hoverPlacePt.u.toFixed(1), v = hoverPlacePt.v.toFixed(1);
+  hoverOverlay.innerHTML = '<circle cx="' + u + '" cy="' + v + '" r="10" fill="none" stroke="rgba(74,222,128,0.55)" stroke-width="1.6" stroke-dasharray="3 3"/>';
+}
+
+let lastHoverDrawMs = 0;
+colorView.addEventListener("mousemove", e => {
+  if (!(clickStage === 2 || taskHolding) || taskActiveUI) {
+    if (hoverPlacePt) { hoverPlacePt = null; drawHover(); }
+    return;
+  }
+  const now = performance.now();
+  if (now - lastHoverDrawMs < 35) return;
+  lastHoverDrawMs = now;
+  hoverPlacePt = toImgPx(e);
+  drawHover();
+});
+colorView.addEventListener("mouseleave", () => {
+  if (hoverPlacePt) { hoverPlacePt = null; drawHover(); }
+});
+
+function toImgPx(e) {
+  const ctm = pickOverlay.getScreenCTM();
+  if (!ctm) return null;
+  const pt = pickOverlay.createSVGPoint();
+  pt.x = e.clientX; pt.y = e.clientY;
+  const p = pt.matrixTransform(ctm.inverse());
+  if (p.x < 2 || p.x > 638 || p.y < 2 || p.y > 478) return null;
+  return { u: p.x, v: p.y };
+}
+
+function updatePickHint() {
+  refreshHudTag();
+  drawHover();
+  if (taskActiveUI) return;
+  if (clickStage === 2 || taskHolding) {
+    setSteps(3, 2, false);
+    setPickStatusText("✓ 物块已吸起保持（气泵开着）——现在点击画面上想放下的地面位置即可自动送去轻放！");
+  } else if (clickStage === 0) {
+    setSteps(0, -1, false);
+    setPickStatusText("① 点击画面中绿框物块，自动对准真实中心抓取（红框超范围够不到，不会动臂）");
+  }
+}
+
+function showErrMark(u, v, text) {
+  markErr = { u: Number(u), v: Number(v), text: text || "未执行" };
+  drawMarkers();
+  if (errTimer) { clearTimeout(errTimer); errTimer = null; }
+  errTimer = setTimeout(() => { markErr = null; drawMarkers(); }, 2800);
+}
+
+function isDepthOkNow() {
+  return !!(depthHealthy && (performance.now() - depthBoxesRecvAt) < 2000 &&
+    (performance.now() - lastDepthFreshPerf) < 2000);
+}
+function depthStaleDesc() {
+  let sec = (performance.now() - lastDepthFreshPerf) / 1000;
+  if (depthFrameAgeNow != null && depthFrameAgeNow > sec) sec = depthFrameAgeNow;
+  sec = Math.max(0, sec);
+  if (sec >= 60) return "已中断 " + (sec / 60).toFixed(1) + " 分钟";
+  return "已中断 " + sec.toFixed(1) + " 秒";
+}
+function rejectClickIfDepthBad(px) {
+  if (isDepthOkNow()) return false;
+  const desc = depthStaleDesc();
+  if (px) showErrMark(px.u, px.v, "深度恢复中");
+  showToast("warn", "深度定位暂不可用（" + desc + "），已拦截本次点击防止抓偏，恢复后再点", 4200);
+  setPickStatusText("深度数据未就绪（" + desc + "），为防止抓偏暂不发起抓取，恢复后红绿框会自动出现。", true);
+  armLogLine("深度未就绪拦截点抓：" + desc);
+  return true;
+}
+
+colorView.addEventListener("click", e => {
+  if (e.button !== 0) return;
+  if (!isLeader) { showToast("warn", "本页为待机页，点击顶部横幅接管后再操作"); return; }
+  if (estop) { showToast("err", "急停已触发：请先按空格或点右上角「解除急停」"); return; }
+  if (taskActiveUI) { showToast("warn", "抓放任务正在执行中，如需打断请点右侧「中止动作」"); return; }
+  const px = toImgPx(e);
+  if (!px) return;
+  if (!armWs || armWs.readyState !== WebSocket.OPEN) {
+    showToast("err", "机械臂桥未连接，正在尝试自动重连…");
+    connectArm();
+    return;
+  }
+  lastClickPx = { u: px.u, v: px.v };
+
+  if (clickStage === 2 || taskHolding) {
+    // Place stage: hand place point to bridge preflight
+    if (clearMarksTimer) { clearTimeout(clearMarksTimer); clearMarksTimer = null; }
+    hideToast();
+    markErr = null;
+    hoverPlacePt = null; drawHover();
+    markPlace = { u: px.u, v: px.v, label: "放置点 · 正在送达" };
+    clickStage = 3;
+    lastLocalNoticeUntil = 0;
+    drawMarkers();
+    setSteps(3, 2, false);
+    pickStatus.textContent = "④ 放置指令已下发：桥端安全预检通过后 高空平移 → 柔和下降 → 松泵 → 抬离复检…";
+    refreshHudTag();
+    showToast("", "已锁定放置点，开始自动放置…", 2800);
+    sendCmd("STOP");   // immediate base brake at click instant (do not wait for 0.3s telemetry interlock)
+    if (!armArmed) armWs.send("ARM_ON");
+    armWs.send("PLACE_AT " + px.u.toFixed(1) + " " + px.v.toFixed(1));
+    armLogLine("点选放置 (" + px.u.toFixed(0) + ", " + px.v.toFixed(0) + ")，桥端做安全预检");
+    return;
+  }
+
+  // Pick stage: hard block on stale/missing depth to prevent blind picks
+  if (rejectClickIfDepthBad(px)) return;
+  hideToast();
+  markErr = null;
+  if (clearMarksTimer) { clearTimeout(clearMarksTimer); clearMarksTimer = null; }
+
+  const hb = findDepthBoxAt(px.u, px.v);
+  if (hb) {
+    const can = !!hb.reachable;
+    if (!can) {
+      const distTxt = (Number(hb.S) / 10).toFixed(1);
+      const txt = "红框超范围（距臂 " + distTxt + "cm，超出 34.5cm 可抓上限），未动臂。请点绿框物块或把它挪近";
+      showErrMark(px.u, px.v, "超范围 不可抓");
+      showToast("err", txt, 5200);
+      setPickStatusText(txt, true);
+      setSteps(0, -1, true);
+      armLogLine("拦截超范围抓取：" + txt);
+      return;
+    }
+    triggerPickAtPixel(Number(hb.u), Number(hb.v), null, true);
+  } else {
+    // Clicked pixel outside depth polygons: bridge preflight (floor_reject + center snap + IK guard)
+    triggerPickAtPixel(px.u, px.v, null, false);
+  }
+});
+
+function triggerPickAtPixel(tx, ty, hit, fromBox) {
+  tx = Number(tx); ty = Number(ty);
+  if (!isLeader) { showToast("warn", "本页为待机页，点击顶部横幅接管后再操作"); return; }
+  if (estop) { showToast("err", "急停中，请先解除急停"); return; }
+  if (taskActiveUI) { showToast("warn", "抓放任务执行中，点「中止动作」可打断"); return; }
+  if (!armWs || armWs.readyState !== WebSocket.OPEN) { showToast("err", "机械臂未连接"); return; }
+  if (taskHolding) { showToast("warn", "当前仍吸着物块，请直接点击画面放置位置"); return; }
+  if (rejectClickIfDepthBad({ u: tx, v: ty })) return;
+  hideToast();
+  markErr = null;
+  if (clearMarksTimer) { clearTimeout(clearMarksTimer); clearMarksTimer = null; }
+  selectedDet = null;
+  lastClickPx = { u: tx, v: ty };
+  markPick = { u: tx, v: ty, label: fromBox ? "已锁定物块中心" : "抓取位置预检中" };
+  const hbQuad = findDepthBoxAt(tx, ty);
+  if (hbQuad && Array.isArray(hbQuad.quad_px) && hbQuad.quad_px.length >= 3) taskHoldQuad = { u: tx, v: ty, quad: hbQuad.quad_px.map(p => [p[0], p[1]]) };
+  else taskHoldQuad = { u: tx, v: ty, quad: [[tx-55,ty-42],[tx+55,ty-42],[tx+55,ty+42],[tx-55,ty+42]] };
+  markPlace = null;
+  selectedPickU = tx; selectedPickV = ty;
+  clickStage = 1;
+  lastPickSentAt = performance.now();
+  drawMarkers();
+  drawDets();
+  setSteps(1, 0, false);
+  refreshHudTag();
+  pickStatus.style.color = "#e2e8f0";
+  pickStatus.textContent = fromBox
+    ? "① 已锁定绿框物块三维中心 (" + tx.toFixed(0) + "," + ty.toFixed(0) + ")，机械臂即将移向目标…"
+    : "① 抓取预检中：桥端检查高度、地面保护并寻找物块中心…";
+  lastLocalNoticeUntil = performance.now() + 1200;
+  showToast("", fromBox ? "✓ 已选中物块，开始自动中心抓取" : "抓取预检中，请稍候…", 2800);
+  armLogLine("点击" + (fromBox ? "绿框物块中心" : "物块位置") + " (" + tx.toFixed(0) + ", " + ty.toFixed(0) + ") → 自动定位中心抓取");
+  sendCmd("STOP");   // immediate base brake at click instant
+  const sendGo = () => {
+    if (estop || !armWs || armWs.readyState !== WebSocket.OPEN) return;
+    sendCmd("STOP");
+    armWs.send("PICK_AT " + tx.toFixed(1) + " " + ty.toFixed(1));
+  };
+  if (!armArmed) {
+    armWs.send("ARM_ON");
+    setTimeout(sendGo, 240);
+  } else {
+    sendGo();
+  }
+}
+
+function renderLiveBoxList(r) {
+  const okFresh = !!(r && r.ok && !r.stale && Array.isArray(r.boxes) &&
+    (r.frame_age_s == null || Number(r.frame_age_s) < 1.5));
+  depthFrameAgeNow = (r && r.frame_age_s != null) ? Number(r.frame_age_s) : null;
+  if (okFresh) {
+    depthHealthy = true;
+    lastDepthFreshPerf = performance.now();
+    latestDepthBoxes = r.boxes;
+  } else {
+    depthHealthy = false;
+    latestDepthBoxes = [];
+  }
+  depthBoxesRecvAt = performance.now();
+  drawDets();
+  const el = document.getElementById("liveBoxList");
+  const ageEl = document.getElementById("stDepthAge");
+  if (ageEl) {
+    if (okFresh && depthFrameAgeNow != null) {
+      ageEl.textContent = Math.round(depthFrameAgeNow * 1000) + " ms（实时）";
+      ageEl.style.color = "#4ade80";
+    } else {
+      ageEl.textContent = depthStaleDesc();
+      ageEl.style.color = "#f87171";
+    }
+  }
+  if (!el) return;
+  if (!okFresh) {
+    el.innerHTML = '<div style="color:#fca5a5;line-height:1.6;">深度定位未就绪（' + escHtml(depthStaleDesc()) + '）<br><span style="color:#94a3b8">恢复前已暂停点抓防抓偏；红绿框会自动恢复</span></div>';
+    return;
+  }
+  const boxes = (r.boxes || []).filter(b => b.S < 500).slice(0, 6);
+  if (!boxes.length) {
+    el.innerHTML = '<div style="color:#94a3b8;line-height:1.6;">当前视野暂未检测到物块<br>把盒子放在机械臂前方地面（距臂 14~30cm）会自动框出并出现在这里</div>';
+    return;
+  }
+  let html = "";
+  boxes.forEach((b, idx) => {
+    const can = !!b.reachable;
+    let name = "物块 " + (idx + 1);
+    const detsFresh = (performance.now() - detsRecvAt) < 1600;
+    if (yoloEnabled && !yoloPaused && detsFresh) {
+      const det = findDetAt(b.u, b.v);
+      if (det) name = (yoloClassesZh && yoloClassesZh[det.name]) || det.name || name;
+    } else {
+      const md = matchYoloNameForBox(b);
+      if (md) name = (yoloClassesZh && yoloClassesZh[md.name]) || md.name || name;
+    }
+    const distCm = (Number(b.S) / 10.0).toFixed(1) + " cm";
+    const badgeHtml = can ? '<span class="badge-ok">可抓</span>' : '<span class="badge-out">超范围</span>';
+    const cursor = can ? "cursor:pointer;" : "opacity:.8;cursor:not-allowed;";
+    html += '<div class="box-item" style="' + cursor + '" data-bu="' + b.u + '" data-bv="' + b.v + '" data-s="' + b.S + '" data-ok="' + (can ? 1 : 0) + '">' +
+            '<span><b style="color:#e2e8f0">' + escHtml(name) + '</b> <span style="color:#94a3b8;margin-left:4px;">距臂 ' + distCm + '</span></span>' + badgeHtml + '</div>';
+  });
+  el.innerHTML = html;
+  Array.from(el.querySelectorAll(".box-item")).forEach(item => {
+    item.onclick = () => {
+      const u = Number(item.dataset.bu), v = Number(item.dataset.bv);
+      if (taskActiveUI) { showToast("warn", "任务执行中，如需打断请先点「中止动作」"); return; }
+      if (clickStage === 2 || taskHolding) { showToast("warn", "当前吸着物块，请直接点击画面上想放下的位置"); return; }
+      if (item.dataset.ok === "1") {
+        const matched = findDepthBoxAt(u, v);
+        triggerPickAtPixel(matched ? Number(matched.u) : u, matched ? Number(matched.v) : v, null, true);
+      } else {
+        const cm = (Number(item.dataset.s) / 10).toFixed(1);
+        showErrMark(u, v, "超范围 不可抓");
+        showToast("err", "该物块为红框超范围（距臂 " + cm + "cm），机械臂够不到不会动，请点绿框物块", 4500);
+        armLogLine("红框超范围不可抓：距臂 " + cm + "cm");
+      }
+    };
+  });
+}
+
+// Fast push from bridge (~10Hz) is primary; this fallback only fires if pushes pause, and also works during tasks
+setInterval(() => {
+  if (!isLeader || document.hidden) return;
+  if (!yoloEnabled) return;
+  if ((performance.now() - depthBoxesRecvAt) > 900 && armWs && armWs.readyState === WebSocket.OPEN) {
+    try { armWs.send("DEPTH_BOXES"); } catch (_) {}
+  }
+  if ((performance.now() - depthBoxesRecvAt) > 1800) drawDets();
+}, 500);
+// Periodic refresh of stale seconds text even if responses pause
+setInterval(() => {
+  if (!depthHealthy) {
+    const ageEl = document.getElementById("stDepthAge");
+    if (ageEl && depthFrameAgeNow != null && depthFrameAgeNow > 2) {
+      ageEl.textContent = depthStaleDesc();
+    }
+  } else if (isDepthOkNow() === false) {
+    drawDets();
+  }
+}, 1000);
+
+document.getElementById("btnPickAbort").onclick = () => {
+  if (armWs && armWs.readyState === WebSocket.OPEN) armWs.send("TASK_ABORT");
+  showToast("warn", "已发送中止指令（保持气泵防掉落）", 2800);
+  armLogLine("已发送抓放中止指令（保持气泵防掉落）");
+};
+document.getElementById("btnPickReset").onclick = () => {
+  if (taskHolding) {
+    showToast("warn", "物块仍吸在吸盘上！请先点「气泵」放下当前物块，再重选", 4500);
+    armLogLine("物块仍吸在吸盘上！要重选新目标请先点「气泵」放下当前物块");
+    return;
+  }
+  if (armWs && armWs.readyState === WebSocket.OPEN) armWs.send("TASK_RESET");
+  clickStage = 0; markPick = null; markPlace = null; markErr = null; selectedDet = null; taskHoldQuad = null;
+  selectedPickU = selectedPickV = null; lastTaskPhase = "idle"; lastLocalNoticeUntil = 0;
+  hideToast(); drawMarkers(); drawDets(); updatePickHint();
+};
+
+function pickTaskPhaseOf(t) {
+  if (t.active && t.state === "placing") return "placing";
+  if (t.active) return "picking";
+  if (t.state === "aborted") return "aborted";
+  if (t.state === "error") return "error";
+  if (t.holding) return "holding";
+  if (t.state === "done") return "done";
+  return "idle";
+}
+
+function onTaskTelemetry(t) {
+  const prevPhase = lastTaskPhase;
+  const ph = pickTaskPhaseOf(t);
+  const prevActive = taskActiveUI;
+  taskActiveUI = !!t.active;
+  chassisHoldUI = (typeof t.base_hold === "boolean") ? t.base_hold : !!t.active;
+  taskHolding = !!t.holding;
+  lastTaskState = t.state || "idle";
+  lastTaskMsg = t.msg || "";
+  lastTaskPhase = ph;
+
+  // Progress bar driven by real bridge state/step
+  if (ph === "picking") {
+    const sp = String(t.step || "");
+    if (sp === "probe" || sp === "re_pick") setSteps(1, 0, false);
+    else if (sp === "lift") setSteps(2, 1, false);
+    else setSteps(0, -1, false);
+    if (t.step === "re_pick") setSteps(1, 0, false);
+    clickStage = 1;
+  } else if (ph === "holding") {
+    clickStage = 2;
+    setSteps(3, 2, false);
+  } else if (ph === "placing") {
+    clickStage = 3;
+    setSteps(3, 2, false);
+  } else if (ph === "done") {
+    clickStage = 0;
+    setSteps(-1, 3, false);
+  } else if (ph === "aborted" || ph === "error") {
+    clickStage = 0;
+    taskHoldQuad = null;
+    setSteps(0, -1, true);
+  } else if (ph === "idle" && !taskActiveUI) {
+    // Clear immediately once a running task actually ended (prevActive=true);
+    // keep stage=1 only while bridge has NOT yet reported our just-clicked task active (prevActive=false, <2.5s).
+    if (prevActive || !(clickStage === 1 && (performance.now() - lastPickSentAt) < 2500)) { clickStage = 0; taskHoldQuad = null; }
+  }
+
+  // Live status text from bridge (no multi-second text lockout)
+  const isInit = (prevPhase === null);
+  if (!isInit && t.msg) {
+    if (performance.now() >= lastLocalNoticeUntil || taskActiveUI || ph !== "idle") {
+      pickStatus.style.color = (ph === "error" || ph === "aborted") ? "#fca5a5" : "#e2e8f0";
+      pickStatus.textContent = t.msg;
+    }
+  }
+
+  // Transition one-shot effects (never repeat on 10Hz telemetry)
+  if (!isInit && ph !== prevPhase) {
+    if (ph === "holding") {
+      showToast("ok", t.lift_verified === false ? "已抬起并保持吸附 —— 请点击地面放置位置" : "✓ 已吸起并核验离地！请点击地面放置位置", 5000);
+      setPickStatusText("✓ 物块已吸起保持（气泵开着）——现在点击画面上想放下的地面位置即可自动送去轻放！");
+      markErr = null;
+      markPlace = null;
+      drawMarkers();
+      drawDets();
+    } else if (ph === "done") {
+      const okV = (t.place_verified !== false);
+      showToast(okV ? "ok" : "warn", okV ? "✓ 放置完成" + (t.place_verified ? "（深度复检确认到位）" : "") : "放置结束，但未确认物块到位，请核对画面", 5000);
+      const pv = t.place_px;
+      if (pv && Array.isArray(pv) && pv.length >= 2) markPlace = { u: Number(pv[0]), v: Number(pv[1]), label: okV ? "✓ 已放置位置" : "上次目标位置" };
+      markPick = null;
+      selectedPickU = selectedPickV = null; taskHoldQuad = null;
+      drawMarkers(); drawDets();
+      if (clearMarksTimer) clearTimeout(clearMarksTimer);
+      clearMarksTimer = setTimeout(() => {
+        if (!taskActiveUI && clickStage === 0 && lastTaskPhase === "done") {
+          markPlace = null; drawMarkers();
+          setSteps(0, -1, false);
+          updatePickHint();
+        }
+      }, 3200);
+    } else if ((ph === "idle" && (prevPhase === "picking" || prevPhase === "placing")) || ph === "error") {
+      // Bridge failed pick returns state=idle, holding=False with reason in msg
+      const reason = t.msg || "抓取未成功（未检测到物块离地）";
+      const ep = (Array.isArray(t.pick_px) && t.pick_px.length >= 2)
+        ? { u: Number(t.pick_px[0]), v: Number(t.pick_px[1]) } : (lastClickPx || { u: 320, v: 240 });
+      markPick = null; markPlace = null; selectedPickU = selectedPickV = null;
+      showErrMark(ep.u, ep.v, "未吸起");
+      showToast("err", "抓取未完成：" + reason, 6000);
+      setSteps(0, -1, true);
+      setPickStatusText("抓取未完成：" + reason, true);
+      drawDets();
+    } else if (ph === "aborted") {
+      markPick = null;
+      showToast("warn", taskHolding ? "任务已中止（气泵仍开启；若确认吸着盒子可直接点放置位置，否则点「重置」清泵）" : "任务已中止（未携物；可直接重新点绿框，或点气泵关泵）", 4200);
+      drawMarkers(); drawDets();
+    }
+    // Task just ended -> fetch fresh boxes immediately for next click
+    if (prevActive && !t.active && armWs && armWs.readyState === WebSocket.OPEN) {
+      try { armWs.send("DEPTH_BOXES"); } catch (_) {}
+    }
+  }
+
+  // Update last-task card
+  if (!isInit && prevPhase !== ph && (ph === "done" || ph === "holding" || ph === "aborted" || ph === "error" || (ph === "idle" && (prevPhase === "picking" || prevPhase === "placing")))) {
+    const box = document.getElementById("lastTaskSummary");
+    if (box) {
+      let label = "完成", col = "#86efac";
+      if (ph === "holding") { label = "已吸起待放"; col = "#67e8f9"; }
+      else if (ph === "aborted") { label = "已中止"; col = "#fcd34d"; }
+      else if (ph === "idle" || ph === "error") { label = "未成功"; col = "#fca5a5"; }
+      else if (t.place_verified === false) { label = "结果待核"; col = "#fca5a5"; }
+      box.textContent = "上次任务" + label + "：" + (t.msg || "");
+      box.style.color = col;
+    }
+  }
+
+  refreshHudTag();
+}
+lastTaskMsg = "";
+
+document.body.dataset.mode = "pick";
+pickPanel.style.display = "block";
+drawReachOverlay();
+updatePickHint();
+drawMarkers();
+syncIpUi();
+initLeadership();
+if (!document.hidden) connectYolo();
+</script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+[Unit]
+StartLimitIntervalSec=120
+StartLimitBurst=10
+Description=Spark YOLOv5-Lite 7-Class Detection Service (9093)
+After=network.target spark-camera-d435.service
+
+[Service]
+Environment=FASTDDS_BUILTIN_TRANSPORTS=UDPv4
+Type=simple
+User=__USER__
+WorkingDirectory=__REPO_ROOT__/vision
+ExecStartPre=-/usr/bin/pkill -f yolo_detect_service[.]py
+ExecStartPre=/bin/bash -lc "source /opt/ros/humble/setup.bash && exec /usr/bin/python3 __REPO_ROOT__/bridge/wait_camera_rgb.py"
+ExecStart=/bin/bash -lc "source /opt/ros/humble/setup.bash && cd __REPO_ROOT__/vision && exec python3 -u yolo_detect_service.py"
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

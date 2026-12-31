@@ -1,0 +1,17 @@
+[Unit]
+Description=Spark Mobile Pick-and-Place BehaviorTree Simulation & Live Dashboard (Sim Only, No Real Chassis Motion)
+After=network.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__REPO_ROOT__/behavior_tree/build
+Environment=LD_LIBRARY_PATH=/opt/ros/humble/lib
+ExecStart=__REPO_ROOT__/behavior_tree/build/bt_sim_runner --dir __REPO_ROOT__/behavior_tree --port 19095
+Restart=always
+RestartSec=3
+StandardOutput=append:__REPO_ROOT__/behavior_tree/bt_sim_daemon.log
+StandardError=append:__REPO_ROOT__/behavior_tree/bt_sim_daemon.log
+
+[Install]
+WantedBy=multi-user.target

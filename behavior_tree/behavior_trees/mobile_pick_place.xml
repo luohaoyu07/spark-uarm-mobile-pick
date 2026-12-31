@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  移动拣选主行为树（BehaviorTree.CPP v3.8 / 兼容 Nav2 bt_navigator 风格）
+  ==========================================================================
+  黑板（Blackboard）共享键说明：
+    cable_present     : bool   是否插着网线（安全联锁：true 时禁止底盘移动）
+    odom_vel_x        : double 底盘线速度 m/s（由里程计监控写入；用于到点停稳判定）
+    odom_vel_theta    : double 底盘角速度 rad/s
+    pump_holding      : bool   机械臂是否正在吸附保持物块（防掉盒核心状态）
+    pick_sim_plan     : string 仿真注入脚本（"ok" 或 "fail,success" 等，真实模式忽略）
+    place_sim_plan    : string 仿真放置脚本
+    mission_result    : string 任务结果记录
+
+  结构要点：
+    1. 顶层 ReactiveFallback：第 1 个孩子是「网线安全监控」，平时 FAILURE 不打扰正常流程；
+       一旦搬运途中 cable_present 变 true（插回网线），它返回 SUCCESS，ReactiveFallback 立即 halt
+       正在执行的正常任务（Nav2 动作被 halt 时自动 cancel 目标），切入安全保持分支（保持吸附不松泵！）。
+    2. 取货子树 PickSubTree：先导航到取货观察点 -> WaitRobotSettled 停稳确认 -> 抓取（RetryUntilSuccessful 2 次）。
+       若 2 次都吸空，Fallback 切到「备选抓取目标」再试 1 次（RetryUntilSuccessful 2 次）。
+    3. 放置子树 PlaceSubTree：携物高空平移到放置点 -> WaitRobotSettled 停稳确认 -> 轻放。
+-->
+<root main_tree_to_execute="MainTree" BTCPP_format="3">
+  <BehaviorTree ID="MainTree">
+    <!-- success_threshold=1: 正常任务完成即整体成功，并 halt 监控分支；
+         failure_threshold=1: 监控分支一旦 FAILURE（检测到网线），立即 halt 正常任务分支并整体返回 FAILURE -->
+    <Parallel name="MainSafetyParallel" success_threshold="1" failure_threshold="1">
+      <!-- 分支1：持续在岗的安全监控。平时网线门 SUCCESS -> KeepRunningUntilFailure 返回 RUNNING；
+           一旦插网线 CableSafetyGate 返回 FAILURE -> 本分支 FAILURE -> 触发 Parallel 紧急取消正常任务！ -->
+      <KeepRunningUntilFailure name="CableSafetyWatchdog">
+        <CableSafetyGate name="MonitorCable" mode="blackboard" cable_present="{cable_present}" allow_when_cable="false"/>
+      </KeepRunningUntilFailure>
+
+      <!-- 分支2：正常移动拣选流程 -->
+      <Sequence name="NormalMobilePickPlace">
+        <!-- 出发前检查网线必须未插（真机 sysfs 或黑板） -->
+        <CableSafetyGate name="PreMissionCableCheck" mode="blackboard" cable_present="{cable_present}" allow_when_cable="false"/>
+
+        <!-- 第一阶段：到达取货点并吸起物块 -->
+        <Fallback name="PickWithAlternateFallback">
+          <Sequence name="PrimaryPickTry">
+            <SubTreePlus ID="PickSubTree" __autoremap="1" goal_x="{pick_site_x}" goal_y="{pick_site_y}" use_sim="{sim_mode}"/>
+          </Sequence>
+          <Sequence name="AlternateCandidatePickTry">
+            <SubTreePlus ID="PickSubTree" __autoremap="1" goal_x="{alt_pick_site_x}" goal_y="{alt_pick_site_y}" use_sim="{sim_mode}"/>
+          </Sequence>
+        </Fallback>
+
+        <!-- 吸起成功后才进入携物搬运（若全部抓失败则直接 FAILURE，不会空跑去放置） -->
+        <SubTreePlus ID="PlaceSubTree" __autoremap="1" goal_x="{place_site_x}" goal_y="{place_site_y}" use_sim="{sim_mode}"/>
+        <SetBlackboard output_key="mission_result" value="DONE"/>
+      </Sequence>
+    </Parallel>
+  </BehaviorTree>
+
+  <!-- ==================== 取货子树 ==================== -->
+  <BehaviorTree ID="PickSubTree">
+    <Sequence name="PickSequence">
+      <!-- 导航前先查网线：插网线时绝不进入 NavigateToPose -->
+      <CableSafetyGate name="CableGateBeforeNavPick" mode="blackboard" cable_present="{cable_present}" allow_when_cable="false"/>
+      <!-- Nav2 同名动作节点（仿真为 Mock 同名节点；真机由 bt_navigator 原生节点执行） -->
+      <NavigateToPose name="NavToPickSite" goal="{pick_goal_pose}"/>
+      <!-- 核心改进：Nav2 默认到点容差宽松且 0.25m/s 仍算到点；此处必须等速度降到阈值并保持 dwell_ms -->
+      <WaitRobotSettled name="WaitSettledAtPick" max_lin_vel="0.03" max_ang_vel="0.06" dwell_ms="400" timeout_ms="6000"
+                        sim_clock_ms="{sim_clock_ms}" odom_vel_x="{odom_vel_x}" odom_vel_theta="{odom_vel_theta}"/>
+      <!-- 在当前位置最多尝试抓 2 次（未吸起自检失败自动重抓） -->
+      <RetryUntilSuccessful name="RetryPickTwice" num_attempts="2">
+        <BridgePickAt name="DoPickAtTarget" x="{target_box_x}" y="{target_box_y}" use_xy="true"
+                      sim_mode="{use_sim}" sim_script="{pick_sim_script}"
+                      sim_clock_ms="{sim_clock_ms}" odom_vel_x="{odom_vel_x}" pump_holding="{pump_holding}" arm_msg="{arm_msg}"/>
+      </RetryUntilSuccessful>
+    </Sequence>
+  </BehaviorTree>
+
+  <!-- ==================== 放置子树 ==================== -->
+  <BehaviorTree ID="PlaceSubTree">
+    <Sequence name="PlaceSequence">
+      <CableSafetyGate name="CableGateBeforeNavPlace" mode="blackboard" cable_present="{cable_present}" allow_when_cable="false"/>
+      <NavigateToPose name="NavToPlaceSite" goal="{place_goal_pose}"/>
+      <WaitRobotSettled name="WaitSettledAtPlace" max_lin_vel="0.03" max_ang_vel="0.06" dwell_ms="400" timeout_ms="6000"
+                        sim_clock_ms="{sim_clock_ms}" odom_vel_x="{odom_vel_x}" odom_vel_theta="{odom_vel_theta}"/>
+      <BridgePlaceAt name="DoPlaceAtTarget" x="{place_site_x}" y="{place_site_y}" use_xy="true"
+                     sim_mode="{use_sim}" sim_script="{place_sim_script}"
+                     sim_clock_ms="{sim_clock_ms}" pump_holding="{pump_holding}" arm_msg="{arm_msg}"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

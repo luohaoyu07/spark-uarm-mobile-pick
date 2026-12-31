@@ -1,0 +1,18 @@
+[Unit]
+Description=Main Overhead RealSense D435 Camera Only (vision for arm bridge; NO chassis base, NO lidar, NO nav2)
+After=network.target
+Before=spark-arm-bridge.service
+
+[Service]
+Type=simple
+User=__USER__
+Environment=ROS_DOMAIN_ID=0
+Environment=RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+ExecStart=/bin/bash -lc "source /opt/ros/humble/setup.bash && source /home/__USER__/spark_humble/install/setup.bash && exec ros2 launch camera_driver_transfer d435.launch.py pointcloud.enable:=false"
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

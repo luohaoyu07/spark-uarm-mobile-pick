@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>uarm_scene_description</name>
+  <version>1.0.0</version>
+  <description>Parametric uArm Swift Pro URDF model generated from measured kinematics</description>
+  <maintainer email="luohaoyu07@users.noreply.github.com">luohaoyu07</maintainer>
+  <license>GPL-3.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

@@ -1,0 +1,22 @@
+<root main_tree_to_execute="MainTree" BTCPP_format="3">
+<BehaviorTree ID="MainTree">
+<Sequence name="TwoStage">
+  <RecoveryNode number_of_retries="3" name="CoarseStageRecovery">
+    <Sequence name="CoarseStageSeq">
+      <ComputePathToPose goal="{goal}" path="{p1}" planner_id="GridBased"/>
+      <FollowPath path="{p1}" controller_id="FastCruise" goal_checker_id="general_goal_checker"/>
+    </Sequence>
+    <Sequence name="CoarseRecovActs">
+      <ClearEntireCostmap name="ClearLocalOnCoarseFail" service_name="local_costmap/clear_entirely_local_costmap"/>
+      <ClearEntireCostmap name="ClearGlobalOnCoarseFail" service_name="global_costmap/clear_entirely_global_costmap"/>
+    </Sequence>
+  </RecoveryNode>
+  <RecoveryNode number_of_retries="3" name="FineStageRecovery">
+    <Sequence name="FineStageSeq">
+      <ComputePathToPose goal="{goal}" path="{p2}" planner_id="GridBased"/>
+      <FollowPath path="{p2}" controller_id="FineDock" goal_checker_id="precise_goal_checker"/>
+    </Sequence>
+    <ClearEntireCostmap name="ClearLocalOnFineFail" service_name="local_costmap/clear_entirely_local_costmap"/>
+  </RecoveryNode>
+</Sequence>
+</BehaviorTree></root>

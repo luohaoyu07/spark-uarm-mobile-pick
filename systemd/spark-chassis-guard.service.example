@@ -1,0 +1,22 @@
+[Unit]
+Description=Spark Chassis Safety Guard Bridge (WebSocket 9095 -> /cmd_vel, lidar-guarded)
+After=network.target spark-base-driver.service spark-lidar-g6.service spark-arm-bridge.service
+Wants=spark-base-driver.service spark-lidar-g6.service
+StartLimitIntervalSec=90
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=__USER__
+Environment=ROS_DOMAIN_ID=0
+Environment=RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+WorkingDirectory=__REPO_ROOT__/bridge
+ExecStartPre=-/usr/bin/pkill -f spark_chassis_guar[d]
+ExecStart=/bin/bash -lc "source /opt/ros/humble/setup.bash && source /home/__USER__/spark_humble/install/setup.bash && exec python3 -u __REPO_ROOT__/bridge/spark_chassis_guard.py"
+Restart=always
+RestartSec=3
+TimeoutStopSec=8
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

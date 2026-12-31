@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  上层任务级移动拣选行为树（跑在独立任务行为树节点中，通过 Action 客户端调用 Nav2 navigate_to_pose）
+  与 bt_navigator 内部树分层：外层只管「去哪里取、去哪里放、抓没抓到、停没停稳」，内层 Nav2 管「怎么开过去」。
+  加载插件：libpick_safety_bt.so (CableSafetyGate, WaitRobotSettled)、libarm_bridge_bt.so (BridgePickAt, BridgePlaceAt)
+  以及 Nav2 原生 navigate_to_pose / goal_checker 插件。
+-->
+<root main_tree_to_execute="MobilePickMission" BTCPP_format="3">
+  <BehaviorTree ID="MobilePickMission">
+    <Parallel name="SafetyWatchAndMission" success_threshold="1" failure_threshold="1">
+      <KeepRunningUntilFailure name="EthernetCableWatch">
+        <!-- 实车 sys 模式直读 /sys/class/net/enp114s0/carrier：插网线立即 FAILURE 触发 Parallel 取消一切 -->
+        <CableSafetyGate name="RealCableGate" mode="sysfs" iface="enp114s0" allow_when_cable="false"/>
+      </KeepRunningUntilFailure>
+
+      <Sequence name="PickCarryPlaceSequence">
+        <CableSafetyGate name="InitialCableGate" mode="sysfs" iface="enp114s0" allow_when_cable="false"/>
+        <!-- 取货点导航（goal 类型为 PoseStamped，由上层黑板写入） -->
+        <NavigateToPose name="NavToPick" goal="{pick_goal_pose}"/>
+        <!-- 停稳确认：尽管 bt_navigator 内部两段式已保证停稳，此处再守一道线速度/角速度关卡 -->
+        <WaitRobotSettled name="EnsureStillBeforePick" max_lin_vel="0.03" max_ang_vel="0.06" dwell_ms="400" timeout_ms="6000"/>
+        <!-- 纯深度/视觉找盒坐标在调度脚本或前置节点算好后写入 {target_box_x}/{target_box_y} -->
+        <RetryUntilSuccessful name="RetryPickAtBestSpot" num_attempts="2">
+          <BridgePickAt name="PickBoxCenter" x="{target_box_x}" y="{target_box_y}" use_xy="true"
+                        sim_mode="false" bridge_host="127.0.0.1" bridge_port="9092"
+                        lift_verified="{lift_verified}" pump_holding="{pump_holding}" arm_msg="{arm_msg}"/>
+        </RetryUntilSuccessful>
+        <NavigateToPose name="NavToPlace" goal="{place_goal_pose}"/>
+        <WaitRobotSettled name="EnsureStillBeforePlace" max_lin_vel="0.03" max_ang_vel="0.06" dwell_ms="400" timeout_ms="6000"/>
+        <BridgePlaceAt name="PlaceBox" x="{place_site_x}" y="{place_site_y}" use_xy="true"
+                       sim_mode="false" bridge_host="127.0.0.1" bridge_port="9092"
+                       place_ok="{place_ok}" pump_holding="{pump_holding}" arm_msg="{arm_msg}"/>
+      </Sequence>
+    </Parallel>
+  </BehaviorTree>
+</root>

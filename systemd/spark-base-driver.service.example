@@ -1,0 +1,18 @@
+[Unit]
+Description=Spark Chassis Base Driver (spark_base_node only, NO Nav2/AMCL)
+After=network.target spark-arm-bridge.service
+
+[Service]
+Type=simple
+User=__USER__
+Environment=ROS_DOMAIN_ID=0
+Environment=RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+ExecStartPre=-/usr/bin/pkill -f spark_base_nod[e]
+ExecStart=/bin/bash -lc "source /opt/ros/humble/setup.bash && source /home/__USER__/spark_humble/install/setup.bash && exec ros2 run spark_base spark_base_node --ros-args -p serial_port:=/dev/sparkBase -p base_frame_id:=base_footprint -p odom_frame_id:=odom"
+Restart=always
+RestartSec=3
+TimeoutStopSec=8
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

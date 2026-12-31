@@ -1,0 +1,11 @@
+# 用于 bt_navigator 参数文件的片段（追加到原 plugin_lib_names，不要删除原 Nav2 插件）
+# 启动 bt_navigator 前环境变量必须包含：
+#   export LD_LIBRARY_PATH=__REPO_ROOT__/behavior_tree/build:/opt/ros/humble/lib:$LD_LIBRARY_PATH
+# 注意：plugin_lib_names 里只能写短库名（不带 lib 前缀与 .so 后缀，更不能写全路径，否则会被拼成 lib/home/...so.so）
+bt_navigator:
+  ros__parameters:
+    default_nav_to_pose_bt_xml: __REPO_ROOT__/nav2/behavior_trees/nav2_pick_visual_servo_internal.xml
+    plugin_lib_names_add:
+      - pick_safety_bt
+      - arm_bridge_bt
+      - odom_io_bt

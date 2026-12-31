@@ -1,0 +1,23 @@
+[Unit]
+StartLimitIntervalSec=120
+StartLimitBurst=10
+Description=Spark D435 Low-latency HD JPEG WebSocket Stream (port 9094)
+After=network.target spark-camera-d435.service
+Wants=spark-camera-d435.service
+
+[Service]
+Environment=FASTDDS_BUILTIN_TRANSPORTS=UDPv4
+Type=simple
+User=__USER__
+Environment=ROS_DOMAIN_ID=0
+Environment=RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+Environment=HD_STREAM_PORT=9094
+Environment=HD_STREAM_QUALITY=92
+ExecStartPre=-/usr/bin/pkill -f spark_hd_strea[m]
+ExecStart=/bin/bash -lc "source /opt/ros/humble/setup.bash && exec python3 -u __REPO_ROOT__/bridge/spark_hd_stream.py"
+Restart=always
+RestartSec=3
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

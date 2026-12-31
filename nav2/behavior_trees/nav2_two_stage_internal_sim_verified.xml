@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root main_tree_to_execute="MainTree" BTCPP_format="3">
+  <BehaviorTree ID="MainTree">
+    <Sequence name="TwoStageCoarseToPrecise">
+      <ComputePathToPose goal="{goal}" path="{coarse_path}" planner_id="GridBased"/>
+      <FollowPath name="CoarseFollow" path="{coarse_path}" controller_id="FastCruise" goal_checker_id="general_goal_checker"/>
+      <ComputePathToPose name="ReplanFine" goal="{goal}" path="{fine_path}" planner_id="GridBased"/>
+      <FollowPath name="PreciseFollow" path="{fine_path}" controller_id="FineDock" goal_checker_id="precise_goal_checker"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

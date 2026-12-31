@@ -1,0 +1,18 @@
+[Unit]
+Description=Spark YDLIDAR G6 2D Laser Scanner (scan only, no base motion)
+After=network.target
+
+[Service]
+Type=simple
+User=__USER__
+Environment=ROS_DOMAIN_ID=0
+Environment=RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+ExecStartPre=-/usr/bin/pkill -f ydlidar_ros2_driver_nod[e]
+ExecStart=/bin/bash -lc "source /opt/ros/humble/setup.bash && source /home/__USER__/spark_humble/install/setup.bash && exec ros2 launch ydlidar_ros2_driver ydlidar_g6_launch.py"
+Restart=always
+RestartSec=3
+TimeoutStopSec=10
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

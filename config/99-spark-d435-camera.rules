@@ -1,0 +1,4 @@
+# Intel RealSense D435 (8086:0b07) udev permissions for non-interactive systemd camera service
+# Matches existing machine convention (uarm-usb-serial.rules / spark-usb-serial.rules use MODE:=0666)
+SUBSYSTEM=="usb", ATTR{idVendor}=="8086", ATTR{idProduct}=="0b07", MODE:="0666"
+SUBSYSTEM=="video4linux", ATTRS{idVendor}=="8086", ATTRS{idProduct}=="0b07", MODE:="0666"
